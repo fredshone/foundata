@@ -811,7 +811,6 @@ def filter_consecutive_activities(
 @filter_app.command("attributes")
 def filter_attributes(
     attributes: RequiredAttrOpt,
-    trips: TripsOpt,
     key: Annotated[
         str, typer.Option("--key", "-k", help="Column name to filter on.")
     ],
@@ -819,37 +818,90 @@ def filter_attributes(
         list[str],
         typer.Option("--value", "-v", help="Value(s) to keep (repeatable)."),
     ],
+    targets: Annotated[
+        Optional[list[Path]],
+        typer.Option(
+            "--targets",
+            "-t",
+            exists=True,
+            help=(
+                "Target table(s) to restrict to surviving persons (repeatable), "
+                "e.g. trips or activities. Each must have a pid column."
+            ),
+        ),
+    ] = None,
     output: OutDirOpt = None,
     output_attributes: OutAttrOpt = None,
-    output_trips: OutTripsOpt = None,
+    output_targets: Annotated[
+        Optional[list[Path]],
+        typer.Option(
+            "--output-targets",
+            "-ot",
+            help=(
+                "Explicit output path for each target, .parquet or .csv "
+                "(repeatable, in the same order as -t; overrides -o)."
+            ),
+        ),
+    ] = None,
 ):
-    """Filter attributes on a column value, then restrict trips to surviving persons.
+    """Filter attributes on a column value, then optionally restrict target
+    tables to surviving persons.
 
-    Example: -k employment -v employed -v ft-employed
+    Example: -k employment -v employed -v ft-employed -t trips.parquet -t activities.parquet
     """
-    suffix = "_filtered"
-    oa = _resolve_out(output_attributes, output, attributes, suffix)
-    ot = _resolve_out(output_trips, output, trips, suffix)
+    targets = list(targets or [])
+    output_targets = list(output_targets or [])
+    if output_targets and len(output_targets) != len(targets):
+        raise typer.BadParameter(
+            f"Got {len(output_targets)} --output-targets for {len(targets)} --targets; "
+            "give one per target, in the same order."
+        )
 
     attrs_df = _read(attributes)
-    trips_df = _read(trips)
+    if key not in attrs_df.columns:
+        raise typer.BadParameter(f"Column '{key}' not found in {attributes}")
+    if "pid" not in attrs_df.columns:
+        raise typer.BadParameter(f"Column 'pid' not found in {attributes}")
+
+    target_dfs = []
+    for path in targets:
+        df = _read(path)
+        if "pid" not in df.columns:
+            raise typer.BadParameter(f"Column 'pid' not found in target {path}")
+        target_dfs.append(df)
+
+    suffix = "_filtered"
+    oa = _resolve_out(output_attributes, output, attributes, suffix)
+    ots = [
+        _resolve_out(
+            output_targets[i] if output_targets else None, output, path, suffix
+        )
+        for i, path in enumerate(targets)
+    ]
+    all_outs = [Path(o).resolve() for o in [oa, *ots] if o is not None]
+    if len(set(all_outs)) != len(all_outs):
+        raise typer.BadParameter(
+            "Two outputs resolve to the same path; use --output-targets to "
+            "give explicit paths."
+        )
 
     total = len(attrs_df)
     col_dtype = attrs_df[key].dtype
     typed_values = pl.Series(list(value)).cast(col_dtype).to_list()
     attrs_out = attrs_df.filter(pl.col(key).is_in(typed_values))
-    surviving_pids = attrs_out.select("pid")
-    trips_out = trips_df.join(
-        surviving_pids, on="pid", how="inner", maintain_order="left"
-    )
-
     logger.info(
         f"Filtered attributes on {key}={list(value)}: kept {len(attrs_out)}/{total} persons"
     )
+    _write(attrs_out, oa)
 
-    if oa:
-        _write(attrs_out, oa)
-    _write(trips_out, ot)
+    surviving_pids = attrs_out.select("pid").unique()
+    for path, df, ot in zip(targets, target_dfs, ots):
+        pids = surviving_pids.select(
+            pl.col("pid").cast(df["pid"].dtype, strict=False)
+        )
+        df_out = df.join(pids, on="pid", how="semi", maintain_order="left")
+        logger.info(f"  {Path(path).name}: kept {len(df_out)}/{len(df)} rows")
+        _write(df_out, ot)
 
 
 # ---------------------------------------------------------------------------

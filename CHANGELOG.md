@@ -7,6 +7,13 @@ and give the section a version and date when a release is made.
 
 ## Unreleased
 
+### Changed
+
+- `filter attributes`: targets are now optional, so the attributes table can
+  be filtered on its own. `-t` is renamed `--targets` (was `--trips`) and is
+  repeatable, so several tables with a `pid` column can be filtered at once.
+  `-ot` is renamed `--output-targets` (was `--output-trips`) and takes one
+  path per target.
 
 ## 0.2.0 — 2026-10-29
 
