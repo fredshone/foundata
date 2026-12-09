@@ -636,3 +636,114 @@ def test_feasible_trips_rail_speed_limit():
 def test_feasible_trips_max_distance():
     assert feasible(make_mode_trip("rail", 900, 240))
     assert not feasible(make_mode_trip("rail", 1100, 300))
+
+
+def _filter_attributes(*args):
+    return CliRunner().invoke(
+        app, ["filter", "attributes", *[str(a) for a in args]]
+    )
+
+
+def test_filter_attributes_without_targets(tmp_path):
+    attrs_path = tmp_path / "attrs.csv"
+    pl.DataFrame({"pid": ["a", "b"], "sex": ["f", "m"]}).write_csv(attrs_path)
+    out_dir = tmp_path / "out"
+
+    result = _filter_attributes(
+        "-a", attrs_path, "-k", "sex", "-v", "f", "-o", out_dir
+    )
+
+    assert result.exit_code == 0, result.output
+    assert pl.read_csv(out_dir / "attrs.csv")["pid"].to_list() == ["a"]
+    assert [p.name for p in out_dir.iterdir()] == ["attrs.csv"]
+
+
+def test_filter_attributes_multiple_targets(tmp_path):
+    attrs_path = tmp_path / "attrs.csv"
+    trips_path = tmp_path / "trips.parquet"
+    acts_path = tmp_path / "acts.csv"
+    pl.DataFrame({"pid": [1, 2, 3], "sex": ["f", "m", "f"]}).write_csv(
+        attrs_path
+    )
+    pl.DataFrame({"pid": [1, 1, 2, 3], "seq": [0, 1, 0, 0]}).write_parquet(
+        trips_path
+    )
+    pl.DataFrame({"pid": [3, 2, 1], "act": ["home"] * 3}).write_csv(acts_path)
+    out_dir = tmp_path / "out"
+
+    result = _filter_attributes(
+        "-a", attrs_path, "-k", "sex", "-v", "f",
+        "-t", trips_path, "-t", acts_path, "-o", out_dir,
+    )  # fmt: skip
+
+    assert result.exit_code == 0, result.output
+    assert pl.read_parquet(out_dir / "trips.parquet")["pid"].to_list() == [
+        1,
+        1,
+        3,
+    ]
+    assert pl.read_csv(out_dir / "acts.csv")["pid"].to_list() == [3, 1]
+
+
+def test_filter_attributes_explicit_target_outputs(tmp_path):
+    attrs_path = tmp_path / "attrs.csv"
+    a_path, b_path = tmp_path / "a.csv", tmp_path / "b.csv"
+    pl.DataFrame({"pid": ["x", "y"], "sex": ["f", "m"]}).write_csv(attrs_path)
+    pl.DataFrame({"pid": ["x", "y"]}).write_csv(a_path)
+    pl.DataFrame({"pid": ["y", "x"]}).write_csv(b_path)
+
+    result = _filter_attributes(
+        "-a", attrs_path, "-k", "sex", "-v", "m",
+        "-t", a_path, "-t", b_path,
+        "-ot", tmp_path / "a_out.csv", "-ot", tmp_path / "b_out.csv",
+    )  # fmt: skip
+
+    assert result.exit_code == 0, result.output
+    assert pl.read_csv(tmp_path / "a_out.csv")["pid"].to_list() == ["y"]
+    assert pl.read_csv(tmp_path / "b_out.csv")["pid"].to_list() == ["y"]
+
+
+def test_filter_attributes_rejects_target_without_pid(tmp_path):
+    attrs_path = tmp_path / "attrs.csv"
+    bad_path = tmp_path / "bad.csv"
+    pl.DataFrame({"pid": ["a"], "sex": ["f"]}).write_csv(attrs_path)
+    pl.DataFrame({"person": ["a"]}).write_csv(bad_path)
+
+    result = _filter_attributes(
+        "-a", attrs_path, "-k", "sex", "-v", "f", "-t", bad_path
+    )
+
+    assert result.exit_code != 0
+    assert not (tmp_path / "attrs_filtered.csv").exists()
+
+
+def test_filter_attributes_rejects_mismatched_output_targets(tmp_path):
+    attrs_path = tmp_path / "attrs.csv"
+    t_path = tmp_path / "t.csv"
+    pl.DataFrame({"pid": ["a"], "sex": ["f"]}).write_csv(attrs_path)
+    pl.DataFrame({"pid": ["a"]}).write_csv(t_path)
+
+    result = _filter_attributes(
+        "-a", attrs_path, "-k", "sex", "-v", "f",
+        "-t", t_path, "-ot", tmp_path / "x.csv", "-ot", tmp_path / "y.csv",
+    )  # fmt: skip
+
+    assert result.exit_code != 0
+
+
+def test_filter_attributes_rejects_colliding_outputs(tmp_path):
+    attrs_path = tmp_path / "attrs.csv"
+    (tmp_path / "one").mkdir()
+    (tmp_path / "two").mkdir()
+    pl.DataFrame({"pid": ["a"], "sex": ["f"]}).write_csv(attrs_path)
+    for d in ("one", "two"):
+        pl.DataFrame({"pid": ["a"]}).write_csv(tmp_path / d / "trips.csv")
+
+    result = _filter_attributes(
+        "-a", attrs_path, "-k", "sex", "-v", "f",
+        "-t", tmp_path / "one" / "trips.csv",
+        "-t", tmp_path / "two" / "trips.csv",
+        "-o", tmp_path / "out",
+    )  # fmt: skip
+
+    assert result.exit_code != 0

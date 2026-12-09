@@ -319,7 +319,7 @@ Options:
 ### Filtering output tables
 
 The `filter` command group applies post-processing filters to `attributes` / `trips` outputs.
-All filter commands accept `-a`/`--attributes` (optional), `-t`/`--trips` (required), and output options `-o` (directory), `-oa` (explicit attributes path), `-ot` (explicit trips path).
+All filter commands except `attributes` accept `-a`/`--attributes` (optional), `-t`/`--trips` (required), and output options `-o` (directory), `-oa` (explicit attributes path), `-ot` (explicit trips path). `attributes` works differently: see below.
 
 ```bash
 foundata filter --help
@@ -334,12 +334,35 @@ foundata filter --help
 | `negative-activities` | Remove plans with overlapping trip times (negative activity durations). |
 | `null-times` | Remove plans with null trip start or end times. |
 | `time-consistent` | Apply all time-consistency filters in one step. |
-| `attributes` | Filter persons on a column value and restrict trips to survivors. |
+| `attributes` | Filter persons on a column value, and optionally restrict any number of target tables to survivors. |
 
 Example:
 
 ```bash
 foundata filter consecutive-activities -t trips.parquet -a attributes.parquet -n work -n education -o output/
+```
+
+#### Filtering on attributes
+
+`filter attributes` keeps the persons in `-a`/`--attributes` (required) whose `-k`/`--key` column matches one of the `-v`/`--value` values (repeatable). Targets are optional: pass `-t`/`--targets` (repeatable) to also restrict other tables, such as trips or activities, to the surviving persons. Each target must have a `pid` column. With no targets, only the attributes table is filtered.
+
+| Option | Short | Description |
+|--------|-------|-------------|
+| `--attributes PATH` | `-a` | Attributes table to filter (required). |
+| `--key TEXT` | `-k` | Column to filter on (required). |
+| `--value TEXT` | `-v` | Value(s) to keep (required, repeatable). |
+| `--targets PATH` | `-t` | Target table(s) to restrict to surviving persons (repeatable). |
+| `--output PATH` | `-o` | Output directory. |
+| `--output-attributes PATH` | `-oa` | Explicit attributes output path (overrides `-o`). |
+| `--output-targets PATH` | `-ot` | Explicit output path per target, in the same order as `-t` (repeatable, overrides `-o`). |
+
+```bash
+# attributes only
+foundata filter attributes -a attributes.parquet -k employment -v employed -v ft-employed -o output/
+
+# attributes plus several targets
+foundata filter attributes -a attributes.parquet -k employment -v employed \
+  -t trips.parquet -t activities.parquet -o output/
 ```
 
 ### Splitting into train/test sets
