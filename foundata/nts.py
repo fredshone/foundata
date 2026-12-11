@@ -297,12 +297,16 @@ def split_days(
     # split using a rename
     trips = trips.drop("pid").rename({"pdid": "pid"})
 
-    # add pdid and dow to attributes via days (split using right join)
+    # add pdid, dow and date to attributes via days (split using right join)
     attributes = (
         attributes.join(
-            days.select("pid", "pdid", "day"), on="pid", how="right"
+            days.select("pid", "pdid", "day", "travday"), on="pid", how="right"
         )
-        .drop("pid")
+        .with_columns(
+            date=pl.col("tws_date").str.to_date("%Y-%m-%d", strict=False)
+            + pl.duration(days=pl.col("travday") - 1)
+        )
+        .drop("pid", "tws_date", "travday")
         .rename({"pdid": "pid"})
     )
 

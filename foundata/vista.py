@@ -101,6 +101,14 @@ def load_years(
     return attributes, trips
 
 
+def calendar_year(period: pl.Expr, month: pl.Expr) -> pl.Expr:
+    """The calendar year of a diary in July-June financial year *period*
+    ("2019-20"): its second year for January to June, else its first
+    (also when the month is unknown)."""
+    first = period.str.slice(0, 4).cast(pl.Int32)
+    return first + (month <= 6).fill_null(False).cast(pl.Int32)
+
+
 def preprocess_households(
     hhs: pl.DataFrame, config: dict, year: str
 ) -> pl.DataFrame:
@@ -117,7 +125,10 @@ def preprocess_households(
     hhs = hhs.with_columns(
         day=pl.col("day").str.to_lowercase(),
         month=pl.col("month").replace_strict(month_mapping).cast(pl.Int8),
-        year=pl.col("year").str.slice(0, 4).cast(pl.Int32),
+        year=calendar_year(
+            pl.col("year"),
+            pl.col("month").replace_strict(month_mapping).cast(pl.Int8),
+        ),
     )
 
     if year == "2012-2020":

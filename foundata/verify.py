@@ -305,3 +305,31 @@ def check_col_cnfg(actual: pl.DataFrame, template: dict) -> bool:
                 fails += 1
 
     return fails == 0
+
+
+def date_consistency(attributes: pl.DataFrame) -> bool:
+    """Whether ``month`` and ``day`` agree with ``date`` where all are
+    known; notes the share of dated rows that disagree."""
+    if "date" not in attributes.columns:
+        return True
+    dated = attributes.filter(pl.col("date").is_not_null())
+    if not dated.height:
+        return True
+    month = pl.col("month").is_not_null() & (
+        pl.col("month") != pl.col("date").dt.month()
+    )
+    day = (
+        pl.col("day").is_not_null()
+        & (pl.col("day") != "unknown")
+        & (pl.col("day") != utils.weekday_name(pl.col("date")))
+    )
+    bad = dated.select(month=month.sum(), day=day.sum()).row(0, named=True)
+    for col, n in bad.items():
+        if n:
+            table_logger.note(
+                f"{n} of {dated.height} dated rows ({n / dated.height:.1%}) "
+                f"have a {col} that disagrees with date; {col} is taken "
+                "from date",
+                level="WARNING",
+            )
+    return not any(bad.values())

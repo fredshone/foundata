@@ -556,9 +556,10 @@ def travel_dates(
 
 
 def diary_date_columns(survey_year: int) -> list[pl.Expr]:
-    """year, month and day (weekday name) from travel_date."""
+    """date, year, month and day (weekday name) from travel_date."""
     date = pl.col("travel_date")
     return [
+        date.alias("date"),
         pl.coalesce(date.dt.year(), pl.lit(survey_year))
         .cast(pl.Int32)
         .alias("year"),

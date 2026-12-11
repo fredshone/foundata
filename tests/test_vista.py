@@ -84,3 +84,16 @@ def test_vista_employment_handles_yes_no_encoding():
         "pt-employed",
         "retired",
     ]
+
+
+def test_calendar_year_from_financial_year():
+    import polars as pl
+
+    df = pl.DataFrame(
+        {
+            "period": ["2019-20", "2019-20", "2019-20", "2022-23"],
+            "month": pl.Series([7, 1, None, 6], dtype=pl.Int8),
+        }
+    )
+    out = df.select(vista.calendar_year(pl.col("period"), pl.col("month")))
+    assert out["period"].to_list() == [2019, 2020, 2019, 2023]

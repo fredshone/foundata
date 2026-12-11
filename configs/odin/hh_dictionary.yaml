@@ -16,6 +16,7 @@ column_mappings:
     Weekdag: day
     Jaar: year
     Maand: month
+    Dag: day_of_month  # day of the month of the diary day
     Week: week
     WoGem: home_gemeente
     WoPC: home_postcode  # 4-digit postcode; not in the DANS 2024 release
@@ -32,6 +33,7 @@ column_mappings:
     Weekdag: day
     Jaar: year
     Maand: month
+    Dag: day_of_month  # day of the month of the diary day
     Week: week
     Wogem_DANS24: home_gemeente
 

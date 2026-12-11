@@ -122,6 +122,9 @@ def preprocess_households(
     hhs = hhs.select(column_mapping.keys()).rename(column_mapping)
 
     hhs = hhs.with_columns(
+        date=pl.concat_str(
+            "year", "month", "day_of_month", separator="-"
+        ).str.to_date("%Y-%-m-%-d", strict=False),
         day=pl.col("day").replace_strict(day_mapping).fill_null("unknown"),
         month=pl.col("month").cast(pl.Int8),
         year=pl.col("year").cast(pl.Int32),

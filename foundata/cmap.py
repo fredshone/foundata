@@ -70,7 +70,8 @@ def load_households(root: str | Path, config: dict) -> pl.DataFrame:
         year=pl.col("date").dt.year().cast(pl.Int32),
         month=pl.col("date").dt.month().cast(pl.Int8),
         day=pl.col("date").dt.weekday().replace_strict(config["day"]),
-    ).drop("date")
+        date=pl.col("date").dt.date(),
+    )
 
     # sample income within bounds
     hhs = hhs.with_columns(

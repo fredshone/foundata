@@ -236,9 +236,10 @@ def _write_households_tab(path, header: list[str], rows: list[list[str]]):
             f.write("\t".join(row) + "\n")
 
 
-def test_load_households_derives_survey_date_from_iso_week(tmp_path):
-    # ODiN has no calendar-date column; survey_date must be reconstructed
-    # from Jaar (year), Week (ISO week) and Weekdag (1=Sunday..7=Saturday).
+def test_load_households_dates_from_day_of_month(tmp_path):
+    # The diary date is Jaar/Maand/Dag (day of the month). 2018-12-31 is a
+    # Monday in ISO week 1 of 2019, which ISO-week arithmetic on Jaar/Week
+    # would put in January 2018.
     hh_config = load_yaml_config(CONFIGS_ROOT / "odin" / "hh_dictionary.yaml")
 
     header = [
@@ -255,14 +256,15 @@ def test_load_households_derives_survey_date_from_iso_week(tmp_path):
         "Weekdag",
         "Jaar",
         "Maand",
+        "Dag",
         "Week",
         "WoGem",
         "WoPC",
     ]
-    # 2018-01-01 is a Monday (ISO week 1); Weekdag 2 == Monday.
+    # Weekdag 2 == Monday.
     rows = [
         ["1", "1", "2", "11", "1", "0", "0", "0", "2"]
-        + ["1", "2", "2018", "1", "1", "3", "9901"]
+        + ["1", "2", "2018", "12", "31", "1", "3", "9901"]
     ]
     _write_households_tab(
         tmp_path / "2018" / odin.DATA_FILES[2018], header, rows
@@ -270,7 +272,8 @@ def test_load_households_derives_survey_date_from_iso_week(tmp_path):
 
     result = odin.load_households(tmp_path, hh_config, 2018)
 
-    assert result["survey_date"].to_list() == ["2018-01-01"]
+    assert result["survey_date"].to_list() == ["2018-12-31"]
+    assert str(result["date"][0]) == "2018-12-31"
     assert result["weather_gemeente"].to_list() == ["0003"]
     # the postcode is the finer home location
     assert result["hh_location"].to_list() == ["odin/pc4/9901"]
@@ -299,13 +302,14 @@ def test_load_households_nulls_dans_privacy_codes(tmp_path):
         "Weekdag",
         "Jaar",
         "Maand",
+        "Dag",
         "Week",
         "Wogem_DANS24",
     ]
-    # 2024-12-29 is a Sunday (ISO week 52); Weekdag 1 == Sunday.
+    # 2024-12-29 is a Sunday; Weekdag 1 == Sunday.
     rows = [
         ["1", "1", "2", "11", "1", "0", "0", "0", "2"]
-        + ["1", "1", "2024", "12", "52", "9000"]
+        + ["1", "1", "2024", "12", "29", "52", "9000"]
     ]
     _write_households_tab(
         tmp_path / "2024" / odin.DATA_FILES[2024], header, rows
@@ -347,3 +351,19 @@ def test_household_members_dans_2024_top_codes():
     result = df.select(**odin.household_members(top_codes))
     assert result["hh_adults"].to_list() == [2, 2, 5, None, 4]
     assert result["hh_children"].to_list() == [2, None, 0, 0, 0]
+
+
+def test_household_members_more_adults_than_members():
+    # 3 adults in a household of 2 that also has children: both unknown
+    df = pl.DataFrame(
+        {
+            "hh_size": ["2", "3"],
+            "hh_lft1": ["1", "1"],
+            "hh_lft2": ["0", "0"],
+            "hh_lft3": ["0", "0"],
+            "hh_lft4": ["3", "2"],
+        }
+    )
+    result = df.select(**odin.household_members({"hh_size": 6, "adults": 4}))
+    assert result["hh_adults"].to_list() == [None, 2]
+    assert result["hh_children"].to_list() == [None, 1]

@@ -397,3 +397,26 @@ def test_columns_warnings_do_not_fail(sample_attributes_df, sample_trips_df):
     # a negative age breaks the template min, which is only a warning
     attrs = sample_attributes_df.with_columns(pl.Series("age", [-1, 45]))
     assert verify.columns(attrs, sample_trips_df) is True
+
+
+def test_date_consistency_and_month_day_from_date():
+    import datetime as dt
+
+    import polars as pl
+
+    from foundata import utils, verify
+
+    df = pl.DataFrame(
+        {
+            # 2024-05-06 is a monday
+            "date": [dt.date(2024, 5, 6), dt.date(2024, 5, 6), None],
+            "month": pl.Series([5, 4, 3], dtype=pl.Int32),
+            "day": ["monday", "friday", "sunday"],
+        }
+    )
+    assert not verify.date_consistency(df)
+    assert verify.date_consistency(df.head(1))
+    out = utils.month_day_from_date(df)
+    assert out["month"].to_list() == [5, 5, 3]
+    assert out["day"].to_list() == ["monday", "monday", "sunday"]
+    assert out["month"].dtype == pl.Int32

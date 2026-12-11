@@ -106,3 +106,27 @@ def test_runner_writes_metadata(tmp_path, monkeypatch):
     assert meta["command"]["argv"]
     assert str(Path.home()) not in json.dumps(meta)
     assert meta["code"]["commit"]
+
+
+def test_join_home_scale():
+    import polars as pl
+
+    from foundata.run import join_home_scale
+
+    attributes = pl.DataFrame(
+        {
+            "pid": [1, 2, 3],
+            "hh_location": pl.Series([7, None, 5], dtype=pl.Int32),
+            "hh_scale_m": pl.Series([None, None, None], dtype=pl.Float32),
+        }
+    )
+    locations = pl.DataFrame(
+        {
+            "location_id": pl.Series([5, 7], dtype=pl.Int32),
+            "scale_m": [50.0, 3700.0],
+        }
+    )
+    out = join_home_scale(attributes, locations)
+    assert out["pid"].to_list() == [1, 2, 3]
+    assert out["hh_scale_m"].to_list() == [3700.0, None, 50.0]
+    assert out["hh_scale_m"].dtype == pl.Float32

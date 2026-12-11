@@ -14,6 +14,16 @@ from foundata.post_process import (
     trips_to_activity_schedules,
 )
 
+WEEKDAY_NAMES = [
+    "monday",
+    "tuesday",
+    "wednesday",
+    "thursday",
+    "friday",
+    "saturday",
+    "sunday",
+]
+
 DTYPE_MAP = {
     "int8": pl.Int8,
     "int16": pl.Int16,
@@ -644,4 +654,48 @@ def add_implied_trips(
         pl.concat([episodes, trips.select(episodes.columns)])
         .sort("pid", "tst", "tet")
         .drop("implied_trip", "trip_mins")
+    )
+
+
+def weekday_name(date: pl.Expr) -> pl.Expr:
+    """The weekday name (``monday`` ...) of a pl.Date expression."""
+    return (date.dt.weekday() - 1).replace_strict(
+        dict(enumerate(WEEKDAY_NAMES)), default=None, return_dtype=pl.String
+    )
+
+
+def month_day_from_date(attributes: pl.DataFrame) -> pl.DataFrame:
+    """*attributes* with ``month`` and ``day`` taken from ``date`` where it
+    is known (others unchanged)."""
+    if "date" not in attributes.columns:
+        return attributes
+    date = pl.col("date")
+    return attributes.with_columns(
+        pl.when(date.is_not_null())
+        .then(date.dt.month())
+        .otherwise(pl.col("month"))
+        .cast(attributes.schema["month"])
+        .alias("month"),
+        pl.when(date.is_not_null())
+        .then(weekday_name(date))
+        .otherwise(pl.col("day"))
+        .alias("day"),
+    )
+
+
+def weekday_checked_date(date: pl.Expr, day: pl.Expr) -> pl.Expr:
+    """*date* checked against *day*, the weekday name a survey recorded:
+    kept where they agree (or *day* is unknown), moved back a day where
+    *date* is exactly one day late, else null."""
+    recorded = day.replace_strict(
+        {name: i + 1 for i, name in enumerate(WEEKDAY_NAMES)},
+        default=None,
+        return_dtype=pl.Int8,
+    )
+    late = (date.dt.weekday().cast(pl.Int8) - recorded) % 7
+    return (
+        pl.when(recorded.is_null() | (late == 0))
+        .then(date)
+        .when(late == 1)
+        .then(date - pl.duration(days=1))
     )

@@ -113,6 +113,9 @@ def load_persons(data: pl.DataFrame, config: dict, year: int) -> pl.DataFrame:
         ),
         year=pl.col("year").cast(pl.Int32),
         month=pl.col("month").cast(pl.Int8),
+        date=pl.concat_str(
+            "year", "month", "day_of_month", separator="-"
+        ).str.to_date("%Y-%-m-%-d", strict=False),
         weight=pl.col("weight").cast(pl.Float32),
         relationship=pl.lit("unknown"),
         race=pl.lit("unknown"),

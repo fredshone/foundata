@@ -31,7 +31,7 @@ import polars as pl
 import pyreadstat
 from loguru import logger
 
-from foundata import location
+from foundata import location, utils
 from foundata.utils import (
     add_implied_trips,
     add_member_counts,
@@ -152,7 +152,7 @@ def load(
     )
     # counted over the whole roster, before members with no diary are dropped
     hhs = add_member_counts(hhs, persons)
-    persons = _diary_days_only(persons, diary_days(episodes, trips_cfg))
+    persons = _diary_days_only(persons, diary_days(episodes, trips_cfg, year))
     attributes = table_joiner(
         hhs, persons, on="hid", lhs_name="hh", rhs_name="person"
     )
@@ -380,13 +380,32 @@ def load_persons(
     )
 
 
-def diary_days(episodes: pl.DataFrame, config: dict) -> pl.DataFrame:
-    """One row per diary day: its pid, person, weekday and month."""
-    return episodes.group_by("pid").agg(
+def diary_days(
+    episodes: pl.DataFrame, config: dict, year: int | None = None
+) -> pl.DataFrame:
+    """One row per diary day: its pid, person, weekday, month and date.
+
+    Only 2023 records the diary date (``day_of_month``); in 2019 and 2011
+    it could only be inferred from visit dates, so it is null. The 2023
+    date disagrees with the recorded weekday for about 28% of diaries,
+    mostly by being a day late (the interview day): those are moved back a
+    day, and the rest left null."""
+    days = episodes.group_by("pid").agg(
         person=pl.col("person").first(),
         day=_map("day", config["day"]).first(),
         month=_code("month").cast(pl.Int32).first(),
+        day_of_month=_code("day_of_month").first()
+        if "day_of_month" in episodes.columns
+        else pl.lit(None, pl.Int64),
     )
+    date = pl.concat_str(
+        pl.lit(year), "month", "day_of_month", separator="-"
+    ).str.to_date("%Y-%-m-%-d", strict=False)
+    return days.with_columns(
+        date=utils.weekday_checked_date(date, pl.col("day"))
+        if year is not None
+        else pl.lit(None, pl.Date)
+    ).drop("day_of_month")
 
 
 def _diary_days_only(persons: pl.DataFrame, days: pl.DataFrame) -> pl.DataFrame:

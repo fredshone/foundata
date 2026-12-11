@@ -1,18 +1,23 @@
 #!/usr/bin/env python3
 """Run the full foundata pipeline and save outputs."""
 
+import json
 import time
 from pathlib import Path
 
 import polars as pl
+import polars.selectors as cs
+import pyarrow.parquet as pq
 from loguru import logger
 
 from foundata import (
     anomaly,
     argentina,
+    bins,
     brazil,
     chile,
     cmap,
+    ctx,
     filter,
     fix,
     france,
@@ -69,6 +74,8 @@ def process_source(attributes, trips, source_name):
     attributes, trips = filter.columns(attributes, trips)
     attributes, trips = fix.fix_types(attributes, trips)
     attributes = fix.unknown_to_null(attributes)
+    verify.date_consistency(attributes)
+    attributes = utils.month_day_from_date(attributes)
     attributes = utils.norm_weights(attributes)
     attributes, trips = filter.trips_on_attribute_pids(attributes, trips)
     attributes, trips = filter.activity_consistency(attributes, trips)
@@ -474,6 +481,131 @@ def write_table(df: pl.DataFrame, output: Path, name: str, csv: bool = False):
         df.write_parquet(output / f"{name}.parquet")
 
 
+def join_home_scale(
+    attributes: pl.DataFrame, locations: pl.DataFrame
+) -> pl.DataFrame:
+    """*attributes* with ``hh_scale_m``, its home location's ``scale_m``
+    (how precisely the home is known), replacing any it has; null without
+    a home location. Rows and their order are unchanged."""
+    scale = locations.select(
+        pl.col("location_id").alias("hh_location"),
+        pl.col("scale_m").cast(pl.Float32).alias("hh_scale_m"),
+    )
+    return attributes.drop("hh_scale_m", strict=False).join(
+        scale, on="hh_location", how="left", maintain_order="left"
+    )
+
+
+# Numeric attributes left as they are in binned_attributes
+NOT_BINNED = [
+    "hid",
+    "pid",
+    "year",
+    "month",
+    "weight",
+    "vehicles",
+    "hh_size",
+    "hh_adults",
+    "hh_children",
+    "hh_location",
+]
+BIN_OVERRIDES = {"age": 10}
+
+
+def write_binned(
+    attributes: pl.DataFrame,
+    output: Path,
+    csv: bool,
+    world: str | Path | None,
+    grid_cache: str | Path,
+    grid_config: "str | Path | gridjoin.worldtensor.Config",
+    saved_bins: Path,
+    rebin: bool = False,
+    ctx_cache: str | Path | None = None,
+) -> pl.DataFrame:
+    """Bin *attributes*' numeric columns (``foundata.bins``), fill nulls,
+    and write ``binned_attributes`` (with the bins in its parquet
+    metadata), ``bins.json`` and ``bin_coverage.csv`` to *output*.
+
+    The ``wt_`` columns get world ranges and shares from the WorldTensor
+    layers, and the world grid's ``lctx_`` columns from its code weights
+    in *ctx_cache* (``foundata ctx grid``), pooled over every year from
+    the first survey year to the last. Categorical ``lctx_`` columns with
+    world shares (Köppen, SMOD) get coverage rows with the
+    ``empty_category`` check.
+    """
+    cols = [
+        c
+        for c in attributes.select(cs.numeric()).columns
+        if c not in NOT_BINNED
+    ]
+    world_samples = {}
+    if world is not None:
+        cache = Path(grid_cache).expanduser()
+        config = (
+            grid_config
+            if isinstance(grid_config, gridjoin.worldtensor.Config)
+            else gridjoin.worldtensor.load_config(grid_config)
+        )
+        years = attributes["year"].drop_nulls()
+        span = list(range(int(years.min()), int(years.max()) + 1))
+        gridjoin.worldtensor.preprocess(
+            Path(world).expanduser(), cache, years=span, config=config
+        )
+        for col in gridjoin.worldtensor.value_columns(config):
+            if col in cols:
+                var = col.removeprefix(gridjoin.worldtensor.PREFIX)
+                world_samples[col] = gridjoin.worldtensor.world_sample(
+                    cache, var, span, config
+                )
+    if ctx_cache is not None:
+        years = attributes["year"].drop_nulls()
+        if years.len():
+            span = list(range(int(years.min()), int(years.max()) + 1))
+            cache = Path(ctx_cache).expanduser()
+            for col, sample in (
+                ctx.grid.world_samples(cache, span)
+                | ctx.country.world_samples(cache, span)
+            ).items():
+                if col in cols:
+                    world_samples[col] = sample
+    binned, specs, coverage = bins.bin_attributes(
+        attributes,
+        cols,
+        overrides=BIN_OVERRIDES,
+        world=world_samples,
+        saved=saved_bins,
+        rebin=rebin,
+    )
+    if ctx_cache is not None:
+        cache = Path(ctx_cache).expanduser()
+        years = attributes["year"].drop_nulls()
+        span = (
+            list(range(int(years.min()), int(years.max()) + 1))
+            if years.len()
+            else []
+        )
+        categories = bins.category_coverage(
+            attributes, ctx.grid.world_categories(cache, span)
+        )
+        coverage = pl.concat([coverage, categories])
+    binned = post_process.fill_nulls(binned)
+    bins.save(output / "bins.json", specs)
+    coverage.write_csv(output / "bin_coverage.csv")
+    if csv:
+        write_table(binned, output, "binned_attributes", csv)
+    else:
+        table = binned.to_arrow()
+        table = table.replace_schema_metadata(
+            {
+                **(table.schema.metadata or {}),
+                bins.METADATA_KEY: json.dumps(bins.to_json(specs)),
+            }
+        )
+        pq.write_table(table, output / "binned_attributes.parquet")
+    return binned
+
+
 def read_table(output: Path, name: str, **kwargs) -> pl.DataFrame:
     """Read table *name* from *output*, as parquet if present, else csv."""
     path = output / f"{name}.parquet"
@@ -495,6 +627,9 @@ def runner(
     world: str | Path | None = gridjoin.DEFAULT_WORLD,
     grid_cache: str | Path = gridjoin.DEFAULT_CACHE,
     grid_config: str | Path = gridjoin.worldtensor.CONFIG,
+    bins: str | Path | None = None,
+    rebin: bool = False,
+    ctx_cache: str | Path | None = None,
 ):
     """Load, process, combine and write the given sources, then report.
 
@@ -511,6 +646,18 @@ def runner(
     year used (``wt_`` columns); *grid_config* lists the layers and their
     weights. With *world* None they stay null.
 
+    The conditional columns come from ``foundata.ctx`` and *ctx_cache*
+    (default ``ctx.DEFAULT_CACHE``): ``dctx_`` calendar and solar values
+    computed here and ERA5-Land weather (``foundata ctx build --era5``);
+    ``lctx_`` country indicators, the world grid's values at each
+    household's cell (``foundata ctx grid``) and Overture (``foundata ctx
+    build --overture``). Null where the cache has none; all but the
+    calendar and country ones need *world*.
+
+    ``binned_attributes`` uses the bins in *bins* (default
+    ``<output>/bins.json``) where that exists, warning where the current
+    data would bin differently, unless *rebin*; see ``write_binned``.
+
     ``metadata.json`` records when the run happened, its command and
     options, each source's data directory and contribution, and the code
     version (see ``foundata.metadata``).
@@ -518,6 +665,8 @@ def runner(
     output = Path(output).expanduser()
     output.mkdir(exist_ok=True, parents=True)
     started = metadata.now()
+    if ctx_cache is None:
+        ctx_cache = ctx.DEFAULT_CACHE
     options = {
         "home_based": home_based,
         "fix_consecutive": fix_consecutive,
@@ -527,6 +676,9 @@ def runner(
         "world": metadata.relative(world),
         "grid_cache": metadata.relative(grid_cache),
         "grid_config": metadata.relative(grid_config),
+        "bins": metadata.relative(bins),
+        "rebin": rebin,
+        "ctx_cache": metadata.relative(ctx_cache),
     }
 
     sources = [s for s in SOURCES if s in source_dirs]
@@ -625,6 +777,22 @@ def runner(
         pl.col("location_id").is_in(used.implode())
     )
     log_locations(all_attributes, all_trips, locations)
+    all_attributes = join_home_scale(all_attributes, locations)
+    all_attributes = ctx.day.to_attributes(all_attributes, locations)
+    all_attributes = ctx.country.to_attributes(
+        all_attributes, Path(ctx_cache).expanduser()
+    )
+    if world is not None:  # gridded data, like WorldTensor (--grid)
+        # Overture per home zone, replaced by the grid's where it has them
+        all_attributes = ctx.overture.to_attributes(
+            all_attributes, locations, Path(ctx_cache).expanduser()
+        )
+        all_attributes = ctx.grid.to_attributes(
+            all_attributes, locations, Path(ctx_cache).expanduser()
+        )
+        all_attributes = ctx.era5.to_attributes(
+            all_attributes, locations, Path(ctx_cache).expanduser()
+        )
     grid_meta = None
     if world is not None:
         locations = gridjoin.join.join_locations(locations)
@@ -656,26 +824,17 @@ def runner(
         output / "locations.parquet",
         metadata=grid_meta and {gridjoin.join.METADATA_KEY: grid_meta},
     )
-    binned_attributes = post_process.discretise_numeric(
+    write_binned(
         all_attributes,
-        n_bins=5,
-        method="quantile",
-        exclude_cols=[
-            "hid",
-            "pid",
-            "year",
-            "month",
-            "weight",
-            "vehicles",
-            "hh_size",
-            "hh_adults",
-            "hh_children",
-            "hh_location",
-        ],
-        per_col_bins={"age": 10},
+        output,
+        csv,
+        world=world,
+        grid_cache=grid_cache,
+        grid_config=grid_config,
+        saved_bins=Path(bins).expanduser() if bins else output / "bins.json",
+        rebin=rebin,
+        ctx_cache=ctx_cache if world is not None else None,
     )
-    binned_attributes = post_process.fill_nulls(binned_attributes)
-    write_table(binned_attributes, output, "binned_attributes", csv)
     write_table(all_trips, output, "trips", csv)
 
     if not verify.trips_pids_subset_of_attributes(all_attributes, all_trips):

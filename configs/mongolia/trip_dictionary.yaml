@@ -35,6 +35,7 @@ column_mappings:
     A9: mode_code          # intermediate -- How did you travel? (asked only when A8 = 8)
     HD7: day               # Diary Day (matches NSO's own derived weekday column)
     D1M: month             # Diary date (month)
+    D1D: day_of_month      # Diary date (day of the month); the year is the round's
   "2019":
     HD02: hid_cluster      # intermediate -- Primary sampling unit
     HD03: hid_hh           # intermediate -- Household number

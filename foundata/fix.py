@@ -5,9 +5,9 @@ import polars as pl
 from foundata import table_logger, utils
 
 # trip-end locations, which only some sources have
-FILLED_AFTER_COMBINING = {"ocode", "dcode"}
-# WorldTensor values, joined from the combined locations
-FILLED_AFTER_COMBINING_PREFIXES = ("wt_",)
+FILLED_AFTER_COMBINING = {"ocode", "dcode", "hh_scale_m"}
+# WorldTensor values and conditionals, joined from the combined locations
+FILLED_AFTER_COMBINING_PREFIXES = ("wt_", "lctx_", "dctx_")
 
 
 def day_wrap(trips: pl.DataFrame) -> pl.DataFrame:

@@ -1,6 +1,7 @@
 column_mappings:
     HouseholdID: hid
     TWSMonth: month
+    TWSDate: tws_date  # travel week start; day n of the week is tws_date + n - 1
     # TWSWeekday_B01ID: day
     SurveyYear: year
     Settlement2011EW_B04ID: hh_zone

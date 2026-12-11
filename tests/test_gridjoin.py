@@ -376,6 +376,44 @@ def test_worldtensor_values_weighted(wt_cache, monkeypatch, weight):
     assert meta["variables"]["v"]["on_nan_cells"] == 0
 
 
+@pytest.mark.parametrize("weight", ["population_count", "area"])
+def test_world_sample(wt_cache, monkeypatch, weight):
+    world, cache = wt_cache
+    # u keeps population_count in use when v is weighted by area
+    use_config(
+        monkeypatch,
+        {"v": ("wt/v", weight), "u": ("wt/u", "population_count")},
+    )
+    write_wt(world, "u", 2020, np.zeros((721, 1440)))
+    pop = np.zeros(WORLDTENSOR.size)
+    a, b, hole = cell_at(5, 5), cell_at(5, 60), cell_at(20, 10)
+    pop[a], pop[b], pop[hole] = 3, 1, 5
+    write_weight(world, pop.reshape(721, 1440))
+    worldtensor.preprocess(world, cache, years=[2020])
+    values, weights, meta = worldtensor.world_sample(cache, "v", [2020, 2021])
+    # only peopled, non-NaN cells; 2021 takes the 2020 layers too
+    assert sorted(values) == [expected(5, 5), expected(5, 60)]
+    if weight == "population_count":
+        assert meta["weight"] == "population_count"
+        assert sorted(weights) == [2.0, 6.0]
+    else:
+        assert meta["weight"] == "inhabited_area"
+        lat = dict(zip(values, weights))
+        # cell area shrinks with latitude, counted for both years
+        assert lat[expected(5, 5)] == pytest.approx(2 * np.cos(np.radians(5)))
+        assert lat[expected(5, 60)] == pytest.approx(2 * np.cos(np.radians(60)))
+    assert meta["years"] == [2020, 2021]
+
+
+def test_world_sample_by_area_without_population(wt_cache, monkeypatch):
+    world, cache = wt_cache
+    use_config(monkeypatch, {"v": ("wt/v", "area")})
+    worldtensor.preprocess(world, cache, years=[2020])
+    values, _, meta = worldtensor.world_sample(cache, "v", [2020])
+    assert meta["weight"] == "area"
+    assert values.size == WORLDTENSOR.size - 1  # all but the NaN cell
+
+
 def test_static_layer_takes_its_reference_year(tmp_path, monkeypatch):
     world, cache = tmp_path / "world", tmp_path / "cache"
     ds = xr.Dataset(

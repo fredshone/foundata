@@ -154,6 +154,10 @@ attributes:
     default: True
     set: [monday, tuesday, wednesday, thursday, friday, saturday, sunday, unknown]
     description: "Day of week for the travel diary."
+  date:
+    dtype: date
+    default: True
+    description: "Calendar date of the travel diary day. Null where the source gives none (see the README's date coverage table). Where known, month and day are taken from it."
   hh_zone:
     dtype: str
     default: True
@@ -164,6 +168,11 @@ attributes:
     default: True
     min: 0
     description: "Row (location_id) of locations.parquet holding the household's home location. Households (and trip ends) in the same zone share a row; null where the source gives no home location."
+  hh_scale_m:
+    dtype: float32
+    default: True
+    min: 0
+    description: "How precisely the home location is known: scale_m of its row in locations.parquet (radius in metres of a circle with the zone's area, or a point's assumed uncertainty). Joined after combining sources; null without a home location."
   weight:
     dtype: float32
     default: True
@@ -190,15 +199,15 @@ attributes:
   wt_gdp_per_capita:
     dtype: float32
     default: True
-    description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): GDP per capita (USD PPP, constant 2021). Null without a home location."
+    description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): GDP per capita (USD PPP, constant 2021). Null without a home location. Superseded by lctx_gdp_pc; kept until retired (see docs/ctx.md)."
   wt_ghsl_built_volume:
     dtype: float32
     default: True
-    description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): Built-up volume (m³, GHSL). Null without a home location."
+    description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): Built-up volume (m³, GHSL). Null without a home location. Superseded by lctx_built_volume; kept until retired (see docs/ctx.md)."
   wt_gini:
     dtype: float32
     default: True
-    description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): Gini coefficient of income. Null without a home location."
+    description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): Gini coefficient of income. Null without a home location. Superseded by lctx_gini; kept until retired (see docs/ctx.md)."
   wt_hdi:
     dtype: float32
     default: True
@@ -210,15 +219,15 @@ attributes:
   wt_population_density:
     dtype: float32
     default: True
-    description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): Population density (persons/km², GPWv4.11). Null without a home location."
+    description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): Population density (persons/km², GPWv4.11). Null without a home location. Superseded by lctx_pop_density; kept until retired (see docs/ctx.md)."
   wt_tp_sum:
     dtype: float32
     default: True
-    description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): ERA5 total precipitation, sum of the 12 monthly means of daily totals (m). Null without a home location."
+    description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): ERA5 total precipitation, sum of the 12 monthly means of daily totals (m). Null without a home location. Superseded by dctx_precip_mm (ERA5-Land); kept until retired (see docs/ctx.md)."
   wt_t2m_mean:
     dtype: float32
     default: True
-    description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): ERA5 mean 2 m air temperature (K). Null without a home location."
+    description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): ERA5 mean 2 m air temperature (K). Null without a home location. Superseded by dctx_t2m_mean_c (ERA5-Land); kept until retired (see docs/ctx.md)."
   wt_skt_max:
     dtype: float32
     default: True
@@ -230,7 +239,293 @@ attributes:
   wt_travel_time_to_cities:
     dtype: float32
     default: True
-    description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): Travel time to the nearest city (minutes, Weiss et al. 2018). Null without a home location."
+    description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): Travel time to the nearest city (minutes, Weiss et al. 2018). Null without a home location. Superseded by lctx_tt_city_50k and lctx_tt_city_1m; kept until retired (see docs/ctx.md)."
+  dctx_day_length_h:
+    dtype: float32
+    default: True
+    description: "Hours from sunrise to sunset at the home on the diary day, or the average over the diary month without a date (dctx_daylight_time_res). Null without a month or a home location. See foundata/ctx/day.py."
+  dctx_dark_am_h:
+    dtype: float32
+    default: True
+    description: "Hours of darkness at the home between 06:00 and 09:00 local clock time on the diary day (or month average). Null without a month or a home location. See foundata/ctx/day.py."
+  dctx_dark_pm_h:
+    dtype: float32
+    default: True
+    description: "Hours of darkness at the home between 16:00 and 20:00 local clock time on the diary day (or month average). Null without a month or a home location. See foundata/ctx/day.py."
+  dctx_daylight_time_res:
+    dtype: str
+    default: True
+    set: [day, month]
+    description: "Time key of the daylight columns: day (from date) or month (average over the month). Null: no daylight values. See foundata/ctx/day.py."
+  dctx_solar_offset_h:
+    dtype: float32
+    default: True
+    description: "UTC offset in force at the home (DST included) minus longitude/15, in hours: how far clocks run ahead of local mean solar time. Null without a home location. See foundata/ctx/day.py."
+  dctx_solar_offset_time_res:
+    dtype: str
+    default: True
+    set: [day, month, year]
+    description: "Time key of dctx_solar_offset_h: day (offset on the date), month (offset on most days of the month) or year (standard time). See foundata/ctx/day.py."
+  dctx_public_holiday:
+    dtype: bool
+    default: True
+    description: "Whether the diary date is a national public holiday (python-holidays). Null without a date. See foundata/ctx/day.py."
+  dctx_bridge_day:
+    dtype: bool
+    default: True
+    description: "Whether the diary date is a working weekday between a public holiday and a weekend day or another holiday. Null without a date. See foundata/ctx/day.py."
+  lctx_pop_density:
+    dtype: float32
+    default: True
+    min: 0
+    description: "Value at the household's 30\" world-grid cell (see docs/ctx.md): the home point's cell, or for a home known only as a zone a populated cell of the zone drawn by population; a 1-byte code's representative value (255 world population-weighted levels). GHSL R2023A population density (people/km²), interpolated between the 5-yearly epochs either side of the survey year. See foundata/ctx/grid.py."
+  lctx_built_share:
+    dtype: float32
+    default: True
+    min: 0
+    description: "Value at the household's 30\" world-grid cell (see docs/ctx.md): the home point's cell, or for a home known only as a zone a populated cell of the zone drawn by population; a 1-byte code's representative value (255 world population-weighted levels). GHSL R2023A built-up surface per unit land area (0-1), interpolated between epochs. See foundata/ctx/grid.py."
+  lctx_built_volume:
+    dtype: float32
+    default: True
+    min: 0
+    description: "Value at the household's 30\" world-grid cell (see docs/ctx.md): the home point's cell, or for a home known only as a zone a populated cell of the zone drawn by population; a 1-byte code's representative value (255 world population-weighted levels). GHSL R2023A building volume per unit land area (m3/m2), interpolated between epochs. See foundata/ctx/grid.py."
+  lctx_nonres_share:
+    dtype: float32
+    default: True
+    min: 0
+    max: 1
+    description: "Value at the household's 30\" world-grid cell (see docs/ctx.md): the home point's cell, or for a home known only as a zone a populated cell of the zone drawn by population; a 1-byte code's representative value (255 world population-weighted levels). GHSL R2023A non-residential share of the cell's built-up surface, interpolated between epochs; null for a cell with none. See foundata/ctx/grid.py."
+  lctx_smod:
+    dtype: str
+    default: True
+    set: [urban_centre, dense_urban_cluster, semi_dense_urban_cluster, suburban, rural_cluster, low_density_rural, very_low_density_rural, water]
+    description: "GHSL Degree of Urbanisation (SMOD R2023A, level 2) class at the household's 30\" world-grid cell (see docs/ctx.md), from the epoch nearest the survey year. See foundata/ctx/grid.py."
+  lctx_smod_l1:
+    dtype: str
+    default: True
+    set: [urban_centre, urban_cluster, rural]
+    description: "GHSL Degree of Urbanisation level 1 class (urban_centre, urban_cluster, rural) at the household's 30\" world-grid cell (see docs/ctx.md), nearest epoch. See foundata/ctx/grid.py."
+  lctx_tt_city_1m:
+    dtype: float32
+    default: True
+    min: 0
+    description: "Value at the household's 30\" world-grid cell (see docs/ctx.md): the home point's cell, or for a home known only as a zone a populated cell of the zone drawn by population; a 1-byte code's representative value (255 world population-weighted levels). Travel time (minutes) to a city of 1 million or more in 2015 (Nelson et al. 2019; sea cells near land take the nearest land value). See foundata/ctx/grid.py."
+  lctx_tt_city_50k:
+    dtype: float32
+    default: True
+    min: 0
+    description: "Value at the household's 30\" world-grid cell (see docs/ctx.md): the home point's cell, or for a home known only as a zone a populated cell of the zone drawn by population; a 1-byte code's representative value (255 world population-weighted levels). Travel time (minutes) to a city of 50,000 or more in 2015 (Nelson et al. 2019). See foundata/ctx/grid.py."
+  lctx_tt_town_5k:
+    dtype: float32
+    default: True
+    min: 0
+    description: "Value at the household's 30\" world-grid cell (see docs/ctx.md): the home point's cell, or for a home known only as a zone a populated cell of the zone drawn by population; a 1-byte code's representative value (255 world population-weighted levels). Travel time (minutes) to an urban area of 5,000 or more in 2015 (Nelson et al. 2019). See foundata/ctx/grid.py."
+  lctx_poi_density:
+    dtype: float32
+    default: True
+    min: 0
+    description: "Overture places (confidence >= 0.5, open) per km2 within 1 km of the home's sample points, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
+  lctx_poi_share_shopping:
+    dtype: float32
+    default: True
+    min: 0
+    max: 1
+    description: "Share of Overture places within 1 km in class shopping, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
+  lctx_poi_share_food_drink:
+    dtype: float32
+    default: True
+    min: 0
+    max: 1
+    description: "Share of Overture places within 1 km in class food_drink, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
+  lctx_poi_share_education:
+    dtype: float32
+    default: True
+    min: 0
+    max: 1
+    description: "Share of Overture places within 1 km in class education, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
+  lctx_poi_share_health:
+    dtype: float32
+    default: True
+    min: 0
+    max: 1
+    description: "Share of Overture places within 1 km in class health, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
+  lctx_poi_share_leisure:
+    dtype: float32
+    default: True
+    min: 0
+    max: 1
+    description: "Share of Overture places within 1 km in class leisure, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
+  lctx_poi_share_services:
+    dtype: float32
+    default: True
+    min: 0
+    max: 1
+    description: "Share of Overture places within 1 km in class services, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
+  lctx_poi_share_worship:
+    dtype: float32
+    default: True
+    min: 0
+    max: 1
+    description: "Share of Overture places within 1 km in class worship, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
+  lctx_poi_share_transport:
+    dtype: float32
+    default: True
+    min: 0
+    max: 1
+    description: "Share of Overture places within 1 km in class transport, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
+  lctx_poi_entropy:
+    dtype: float32
+    default: True
+    min: 0
+    max: 1
+    description: "Mix of Overture places within 1 km: Shannon entropy over 8 classes / log 8 (0 one class, 1 even mix). Null with no places, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
+  lctx_dist_school_m:
+    dtype: float32
+    default: True
+    min: 0
+    max: 5000
+    description: "Distance (m) to the nearest school in Overture places, capped at 5000, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
+  lctx_dist_food_shop_m:
+    dtype: float32
+    default: True
+    min: 0
+    max: 5000
+    description: "Distance (m) to the nearest food shop in Overture places, capped at 5000, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
+  lctx_dist_clinic_m:
+    dtype: float32
+    default: True
+    min: 0
+    max: 5000
+    description: "Distance (m) to the nearest clinic or hospital in Overture places, capped at 5000, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
+  lctx_intersection_density:
+    dtype: float32
+    default: True
+    min: 0
+    description: "Street intersections (3+ street ends, Overture transportation) per km2 within 1 km, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
+  lctx_dead_end_share:
+    dtype: float32
+    default: True
+    min: 0
+    max: 1
+    description: "Dead ends / (dead ends + intersections) within 1 km, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
+  lctx_street_km_major:
+    dtype: float32
+    default: True
+    min: 0
+    description: "Km of major streets per km2 within 1 km (Overture transportation), averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
+  lctx_street_km_minor:
+    dtype: float32
+    default: True
+    min: 0
+    description: "Km of minor streets per km2 within 1 km (Overture transportation), averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
+  lctx_street_km_local:
+    dtype: float32
+    default: True
+    min: 0
+    description: "Km of local streets per km2 within 1 km (Overture transportation), averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
+  lctx_street_km_path:
+    dtype: float32
+    default: True
+    min: 0
+    description: "Km of path streets per km2 within 1 km (Overture transportation), averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
+  lctx_dist_major_road_m:
+    dtype: float32
+    default: True
+    min: 0
+    max: 5000
+    description: "Distance (m) to the nearest motorway, trunk or primary road vertex, capped at 5000, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
+  lctx_gdp_pc:
+    dtype: float32
+    default: True
+    min: 0
+    description: "GDP per capita, PPP (2017 international $), admin 2, at the household's world-grid cell (the 5' cell holding it; Kummu et al. 2025), in the survey year (nearest year outside 1990-2024). See foundata/ctx/grid.py."
+  lctx_gini:
+    dtype: float32
+    default: True
+    min: 0
+    max: 1
+    description: "Gini of disposable income (SWIID-based), admin 1, at the household's world-grid cell (Chrisendo et al. 2025), in the survey year (nearest year outside 1990-2023). See foundata/ctx/grid.py."
+  lctx_koppen:
+    dtype: str
+    default: True
+    set: [Af, Am, Aw, BW, BS, Cs, Cw, Cf, Ds, Dw, Df, E]
+    description: "Köppen-Geiger climate class (Beck et al. 2023, 1991-2020) at the household's 30\" world-grid cell (see docs/ctx.md): the population-weighted mode of its 2.5' cell, third letter dropped (E: polar). See foundata/ctx/grid.py."
+  lctx_koppen_main:
+    dtype: str
+    default: True
+    set: [A, B, C, D, E]
+    description: "Köppen-Geiger main group (A tropical, B arid, C temperate, D cold, E polar) at the household's 30\" world-grid cell (see docs/ctx.md). See foundata/ctx/grid.py."
+  lctx_fuel_affordability:
+    dtype: float32
+    default: True
+    min: 0
+    description: "40 litres of petrol as a share of monthly GDP per capita in the diary's country (World Bank fuel prices and GDP), for the diary month, else the survey year. Null before 2014 (no public prices). See foundata/ctx/country.py."
+  lctx_petrol_price_ppp:
+    dtype: float32
+    default: True
+    min: 0
+    description: "Retail petrol price, international $ per litre (regular grade where reported, else RON 95), diary month else survey year. See foundata/ctx/country.py."
+  lctx_diesel_price_ppp:
+    dtype: float32
+    default: True
+    min: 0
+    description: "Retail diesel price, international $ per litre, diary month else survey year. See foundata/ctx/country.py."
+  lctx_vehicles_per_1000:
+    dtype: float32
+    default: True
+    min: 0
+    description: "Registered vehicles per 1,000 people in the country (WHO, report year about 2016; licence CC BY-NC-SA 3.0 IGO). See foundata/ctx/country.py."
+  lctx_female_lfp:
+    dtype: float32
+    default: True
+    min: 0
+    max: 100
+    description: "Female labour-force participation rate in the country, % of women 15+ (ILO modelled estimate via the World Bank), survey year. See foundata/ctx/country.py."
+  lctx_weekly_hours:
+    dtype: float32
+    default: True
+    min: 0
+    description: "Mean weekly hours actually worked per employed person in the country (ILO modelled estimate), survey year. See foundata/ctx/country.py."
+  lctx_informality:
+    dtype: float32
+    default: True
+    min: 0
+    max: 100
+    description: "Informal employment, % of total employment in the country (ILOSTAT harmonised series), nearest year within 5. See foundata/ctx/country.py."
+  lctx_fuel_time_res:
+    dtype: str
+    default: True
+    set: [month, year]
+    description: "Time key of the fuel price columns: the diary month, or the survey year's mean. See foundata/ctx/country.py."
+  lctx_fuel_imputed:
+    dtype: bool
+    default: True
+    description: "The fuel prices come from the nearest year with data, not the survey year. See foundata/ctx/country.py."
+  lctx_labour_imputed:
+    dtype: bool
+    default: True
+    description: "The female labour-force participation or weekly hours come from the nearest year with data, not the survey year. See foundata/ctx/country.py."
+  lctx_informality_imputed:
+    dtype: bool
+    default: True
+    description: "The informality come from the nearest year with data, not the survey year. See foundata/ctx/country.py."
+  dctx_apparent_c:
+    dtype: float32
+    default: True
+    description: "ERA5-Land: Mean apparent temperature (°C, Steadman/BoM: temperature, humidity and wind) over the diary day, else the month's or year's. See foundata/ctx/era5.py."
+  dctx_precip_mm:
+    dtype: float32
+    default: True
+    description: "ERA5-Land: Precipitation (mm) over the local diary day; for a month or year, its mean daily total. See foundata/ctx/era5.py."
+  dctx_snow:
+    dtype: bool
+    default: True
+    description: "ERA5-Land: at least 1 cm of snow on the ground (mean depth over the local diary day). Null without a date (ERA5-Land monthly means have no snow depth). See foundata/ctx/era5.py."
+  dctx_weather_time_res:
+    dtype: str
+    default: True
+    set: [day, month, year]
+    description: "Time key of the ERA5-Land columns: day (date), month or year. Null without cached weather. See foundata/ctx/era5.py."
 
 trips:
   pid:

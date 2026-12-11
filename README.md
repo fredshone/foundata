@@ -32,11 +32,15 @@ Options:
   -d, --diagnostics                                   Also produce the anomaly-detection reports and supplementary activity heatmaps.
   --keep-ids                                          Also write original_ids, mapping each pid and hid back to the survey's own ids. It re-identifies records, so keep it private.
   --csv                                               Write output tables as CSV instead of Parquet.
+  --bins FILE                                         Saved bins (bins.json) to reuse for binned_attributes (default: <output>/bins.json, if it exists).
+  --rebin                                             Recompute the bins from this run's data instead of reusing saved bins.
   -l, --log-level [debug|info|warning|error]          Minimum level of log messages to show.  [default: info]
   --help                                              Show this message and exit.
 ```
 
 By default a run writes the outputs (as Parquet; add `--csv` for CSV), the summary tables and the plots shown in this README. Add `--diagnostics` for the anomaly-detection tables (and their CSVs, which stay CSV so they're easy to read) and the per-attribute activity heatmaps. Add `--keep-ids` to also write `original_ids`, which maps each `pid` and `hid` back to the survey's own ids for debugging; it re-identifies records, so don't share it. Every command takes `-l/--log-level` (default `info`); use `-l debug` for finer-grained detail. The per-source processing notes are logged after the processing log table, each at its own level (e.g. `warning`), so `-l error` shows only the most serious.
+
+`binned_attributes` reuses the bins saved in `bins.json` (by default the one already in the output folder; `--bins` points at another), so a new source doesn't silently move every bin edge. The run warns for each variable the current data would bin differently; add `--rebin` to recompute them. See [binned_attributes](docs/format.md#binned_attributes).
 
 The base data directory needs to hold raw data downloaded from the various sources by the user. The template directory `data_dir_template`, shows the expected folder and files structure.
 
@@ -273,7 +277,7 @@ Available sources: `ltds`, `vista`, `qhts`, `cmap`, `nhts`, `nts`, `ktdb`, `odin
 
 ### Binning numeric attributes
 
-The `bin` command discretises numeric columns in an attributes table into labelled string bins, using the same quantile/uniform logic as the pipeline's `binned_attributes` output — but runnable on any attributes file with full control over bin counts.
+The `bin` command discretises numeric columns in an attributes table into labelled string bins (quantile or uniform), runnable on any attributes file with full control over bin counts. To bin a file exactly as a run did, pass that run's `bins.json` with `--bins`: its columns use the saved edges and labels, and the command reports the share of rows outside the range the bins were fitted on.
 
 This command and `fill-unknown`, `filter`, `split` and `validate-table` all read `.parquet` or `.csv`, and write their outputs in the same format as their input, unless you give an explicit output path, whose extension (`.parquet` or `.csv`) then sets the format.
 
@@ -301,6 +305,7 @@ Options:
 | `--select TEXT` | `-s` | | Columns to bin (repeatable, e.g. `--select age --select hh_income`). |
 | `--omit TEXT` | `-x` | | Columns to exclude from binning (repeatable). |
 | `--COLUMN N` | | | Per-column bin count override (e.g. `--age 10`). |
+| `--bins FILE` | `-b` | | A run's `bins.json`: the columns it has use its bins; others are binned as above. |
 
 ### Filling missing values
 

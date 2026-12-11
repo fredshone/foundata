@@ -4,6 +4,7 @@ column_mappings:
         TRAVYEAR: year
         TRAVDOW: day
         TRAVMONTH: month
+        TRAVDATE: day_of_month
         DWELLTYPE: dwelling
         # owndwell: home_ownership
         HHSIZE: hh_size
@@ -18,6 +19,7 @@ column_mappings:
         TRAVYEAR: year
         TRAVDOW: day
         TRAVMONTH: month
+        TRAVDATE: day_of_month
         DWELLTYPE: dwelling
         # owndwell: home_ownership
         HHSIZE: hh_size
@@ -32,6 +34,7 @@ column_mappings:
         TRAVYEAR: year
         TRAVDOW: day
         TRAVMONTH: month
+        TRAVDATE: day_of_month
         DWELLTYPE: dwelling
         # owndwell: home_ownership
         HHSIZE: hh_size

@@ -138,3 +138,19 @@ def test_commands_write_their_input_format(tables, ext):
 def test_explicit_output_format_follows_its_extension(tables):
     _invoke("bin", tables / "attributes.parquet", "-o", tables / "b.csv")
     assert pl.read_csv(tables / "b.csv").height == 4
+
+
+def test_bin_with_saved_bins(tables):
+    from foundata import bins
+
+    spec = {
+        "edges": [15.0],
+        "labels": ["0-15", "15-90"],
+        "data_range": [10.0, 30.0],
+    }
+    path = tables / "bins.json"
+    bins.save(path, {"age": spec})
+    _invoke("bin", tables / "attributes.parquet", "--bins", path)
+    out = pl.read_parquet(tables / "attributes_binned.parquet")
+    assert out["age"].to_list() == ["0-15", "15-90", None, "15-90"]
+    assert out["pid"].dtype == pl.String  # other columns binned as usual

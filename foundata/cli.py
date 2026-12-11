@@ -1,3 +1,4 @@
+import datetime as dt
 import functools
 import inspect
 import math
@@ -10,7 +11,15 @@ import polars as pl
 import typer
 from loguru import logger
 
-from foundata import config_validator, gridjoin, log, post_process, verify
+from foundata import (
+    bins,
+    config_validator,
+    ctx,
+    gridjoin,
+    log,
+    post_process,
+    verify,
+)
 from foundata import filter as flt
 from foundata import sample as sampling
 from foundata.run import (
@@ -243,6 +252,25 @@ GridConfigOpt = Annotated[
         dir_okay=False,
     ),
 ]
+BinsOpt = Annotated[
+    Optional[Path],
+    typer.Option(
+        "--bins",
+        help=(
+            "Saved bins (bins.json) to reuse for binned_attributes "
+            "(default: <output>/bins.json, if it exists)."
+        ),
+        dir_okay=False,
+        show_default=False,
+    ),
+]
+RebinOpt = Annotated[
+    bool,
+    typer.Option(
+        "--rebin",
+        help="Recompute the bins from this run's data instead of reusing saved bins.",
+    ),
+]
 
 
 @app.command("run")
@@ -273,6 +301,8 @@ def run(
     grid: GridOpt = True,
     world: WorldOpt = _DEFAULT_WORLD,
     grid_config: GridConfigOpt = gridjoin.worldtensor.CONFIG,
+    bins: BinsOpt = None,
+    rebin: RebinOpt = False,
 ):
     """Run the pipeline for a single source, e.g. `foundata run ltds ~/Data/foundata/LTDS`."""
     output = output or Path("output") / source.value
@@ -286,6 +316,8 @@ def run(
         csv=csv,
         world=world if grid else None,
         grid_config=grid_config,
+        bins=bins,
+        rebin=rebin,
     )
 
 
@@ -343,6 +375,8 @@ def batch(
     grid: GridOpt = True,
     world: WorldOpt = _DEFAULT_WORLD,
     grid_config: GridConfigOpt = gridjoin.worldtensor.CONFIG,
+    bins: BinsOpt = None,
+    rebin: RebinOpt = False,
 ):
     """Run the pipeline end-to-end over many sources and combine them."""
     select, omit = _split_commas(select), _split_commas(omit)
@@ -376,7 +410,240 @@ def batch(
         csv=csv,
         world=world if grid else None,
         grid_config=grid_config,
+        bins=bins,
+        rebin=rebin,
     )
+
+
+ctx_app = typer.Typer(
+    help="Build the extract cache for the lctx_ and dctx_ conditional variables.",
+    no_args_is_help=True,
+)
+app.add_typer(ctx_app, name="ctx")
+
+
+@ctx_app.command("grid")
+def ctx_grid(
+    epochs: Annotated[
+        Optional[list[str]],
+        typer.Option(
+            "--epochs",
+            "-e",
+            help=(
+                "GHSL epochs on the grid (repeatable or comma-separated). "
+                "Default: 2000-2030 every 5 years."
+            ),
+        ),
+    ] = None,
+    cache: Annotated[
+        Path, typer.Option("--cache", help="Cache directory (grid/ inside).")
+    ] = ctx.DEFAULT_CACHE,
+    keep_downloads: Annotated[
+        bool,
+        typer.Option(
+            "--keep-downloads", help="Keep the raw downloads (several GB)."
+        ),
+    ] = False,
+    keep_work: Annotated[
+        bool,
+        typer.Option(
+            "--keep-work",
+            help=(
+                "Keep the intermediate fine-bin layers (a few GB), so the "
+                "codes can be rebuilt without downloading again."
+            ),
+        ),
+    ] = False,
+    overture: Annotated[
+        bool,
+        typer.Option(
+            "--overture",
+            help=(
+                "Then add Overture streets and places at every populated "
+                "cell (a 1 degree tile at a time; days for the world, "
+                "resumable)."
+            ),
+        ),
+    ] = False,
+    workers: Annotated[
+        int, typer.Option("--workers", help="Parallel Overture tiles.")
+    ] = 4,
+    limit: Annotated[
+        Optional[int],
+        typer.Option("--limit", help="At most this many Overture tiles."),
+    ] = None,
+):
+    """Build the world grid of lctx_ values (GHSL, urban form, travel
+    time, Köppen, GDP and Gini, country), for lookups from any coordinate
+    with no downloads. Resumable: finished steps are skipped (see
+    docs/ctx.md)."""
+    eps = [int(e) for e in _split_commas(epochs)] if epochs else None
+    cache = Path(cache).expanduser()
+    ctx.grid.build(
+        cache, epochs=eps, keep_downloads=keep_downloads, keep_work=keep_work
+    )
+    if overture:
+        ctx.overture.build_grid(cache, workers=workers, limit=limit)
+
+
+@ctx_app.command("export")
+def ctx_export(
+    dest: Annotated[
+        Path, typer.Argument(help="Directory for the generation package.")
+    ],
+    epochs: Annotated[
+        Optional[list[str]],
+        typer.Option(
+            "--epochs",
+            "-e",
+            help=(
+                "GHSL epochs to keep (repeatable or comma-separated); "
+                "years outside take the nearest. Default: all."
+            ),
+        ),
+    ] = None,
+    cache: Annotated[
+        Path, typer.Option("--cache", help="Cache directory (grid/ inside).")
+    ] = ctx.DEFAULT_CACHE,
+):
+    """Copy the world grid for generation, with only some epochs (for
+    example -e 2025,2030 for current and future schedules). Lookups then
+    read it with --cache DEST."""
+    eps = [int(e) for e in _split_commas(epochs)] if epochs else None
+    ctx.grid.export(Path(cache).expanduser(), Path(dest).expanduser(), eps)
+
+
+@ctx_app.command("lookup")
+def ctx_lookup(
+    lon: Annotated[float, typer.Argument(help="Longitude (degrees).")],
+    lat: Annotated[float, typer.Argument(help="Latitude (degrees).")],
+    date: Annotated[
+        str, typer.Argument(help="The day (YYYY-MM-DD), or a year (YYYY).")
+    ],
+    apparent_c: Annotated[
+        Optional[float],
+        typer.Option("--apparent-c", help="The day's apparent temperature."),
+    ] = None,
+    precip_mm: Annotated[
+        Optional[float],
+        typer.Option("--precip-mm", help="The day's precipitation (mm)."),
+    ] = None,
+    snow: Annotated[
+        Optional[bool],
+        typer.Option("--snow/--no-snow", help="Snow on the ground."),
+    ] = None,
+    cache: Annotated[
+        Path, typer.Option("--cache", help="Cache directory (grid/ inside).")
+    ] = ctx.DEFAULT_CACHE,
+):
+    """Print the conditional variables at a coordinate: the lctx_ values
+    from the world grid (the nearest populated 30\" cell's), and for a
+    date the dctx_ calendar and solar values, with the weather as given."""
+    cache = Path(cache).expanduser()
+    if len(date) == 4:
+        out = ctx.grid.lookup([lon], [lat], int(date), cache=cache).row(
+            0, named=True
+        )
+    else:
+        out = ctx.context.at(
+            lon,
+            lat,
+            dt.date.fromisoformat(date),
+            apparent_c=apparent_c,
+            precip_mm=precip_mm,
+            snow=snow,
+            cache=cache,
+        )
+    for k, v in out.items():
+        typer.echo(f"{k}: {v}")
+
+
+@ctx_app.command("build")
+def ctx_build(
+    locations: Annotated[
+        Path,
+        typer.Argument(
+            help="A run's locations.parquet: its home zones are extracted.",
+            exists=True,
+            dir_okay=False,
+        ),
+    ],
+    cache: Annotated[
+        Path, typer.Option("--cache", help="Extract cache directory.")
+    ] = ctx.DEFAULT_CACHE,
+    keep_downloads: Annotated[
+        bool,
+        typer.Option("--keep-downloads", help="Keep the raw downloads."),
+    ] = False,
+    country: Annotated[
+        bool,
+        typer.Option(
+            "--country/--no-country",
+            help="Fetch the country indicators (small downloads).",
+        ),
+    ] = True,
+    era5: Annotated[
+        bool,
+        typer.Option(
+            "--era5",
+            help=(
+                "Also fetch ERA5-Land weather from the Copernicus CDS "
+                "(needs ~/.cdsapirc; hours for a full build, resumable)."
+            ),
+        ),
+    ] = False,
+    overture: Annotated[
+        bool,
+        typer.Option(
+            "--overture",
+            help=(
+                "Also read street networks and places from Overture Maps "
+                "(DuckDB over S3; hours for a full build, resumable)."
+            ),
+        ),
+    ] = False,
+    workers: Annotated[
+        int,
+        typer.Option(
+            "--workers", help="Parallel CDS requests or Overture tiles."
+        ),
+    ] = 4,
+    limit: Annotated[
+        Optional[int],
+        typer.Option(
+            "--limit", help="At most this many CDS requests or Overture tiles."
+        ),
+    ] = None,
+):
+    """Fill the cache for the diaries of LOCATIONS' run: the country
+    indicators, and with --era5 the ERA5-Land weather at the home zones on
+    the diary days, and with --overture the Overture streets and places at
+    the home zones. Finished items are skipped. The gridded location
+    layers come from the world grid instead (foundata ctx grid; see
+    docs/ctx.md)."""
+    locs = pl.read_parquet(locations)
+    homes = read_table(locations.parent, "attributes", columns=["hh_location"])[
+        "hh_location"
+    ].unique()
+    locs = locs.filter(pl.col("location_id").is_in(homes.implode()))
+    cache = Path(cache).expanduser()
+    if country:
+        ctx.country.build(cache)
+    if overture:
+        ctx.overture.build(
+            locs,
+            cache,
+            workers=workers,
+            limit=limit,
+            keep_downloads=keep_downloads,
+        )
+    if era5:
+        attrs = read_table(
+            locations.parent,
+            "attributes",
+            columns=["source", "hh_location", "year", "month", "date"],
+        )
+        ctx.era5.build(attrs, locs, cache, workers=workers, limit=limit)
 
 
 @app.command("location-summary")
@@ -513,12 +780,26 @@ def bin_attributes(
             help="Columns to omit, repeatable or comma-separated (e.g. --omit vehicles,hh_size)",
         ),
     ] = None,
+    bins_file: Annotated[
+        Optional[Path],
+        typer.Option(
+            "--bins",
+            "-b",
+            help="Saved bins (a run's bins.json): columns it has use its edges and labels.",
+            exists=True,
+            dir_okay=False,
+        ),
+    ] = None,
 ):
     """Bin numeric columns of an attributes table (.parquet or .csv).
 
     Per-column bin counts can be specified as --COLUMN N, e.g.:
 
         foundata bin attributes.csv --default 5 --age 10 --hh_income 3
+
+    With --bins, the columns in that bins.json use its bins, so the file
+    bins the same way as the run that wrote it; other columns are binned
+    as usual.
     """
     per_col_bins = {}
     args = list(ctx.args)
@@ -535,12 +816,32 @@ def bin_attributes(
         i += 1
 
     df = _read(attributes)
+    select, omit = _split_commas(select) or None, _split_commas(omit) or None
+    if bins_file is not None:
+        saved = {
+            c: spec
+            for c, spec in bins.load(bins_file).items()
+            if c in df.columns
+            and (select is None or c in select)
+            and (omit is None or c not in omit)
+        }
+        for c, (below, above) in bins.outside_range(df, saved).items():
+            if below or above:
+                logger.info(
+                    f"{c}: {below:.1%} of rows below and {above:.1%} above "
+                    "the range the bins were fitted on (in the end bins)"
+                )
+        df = bins.apply(df, saved)
+        if select is not None:
+            select = [c for c in select if c not in saved]
+        else:
+            omit = [*(omit or []), *saved]
     binned = post_process.discretise_numeric(
         df,
         n_bins=n_bins,
         method=method.value,
-        cols=_split_commas(select) or None,
-        exclude_cols=_split_commas(omit) or None,
+        cols=select,
+        exclude_cols=omit,
         per_col_bins=per_col_bins or None,
     )
 

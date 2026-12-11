@@ -27,6 +27,12 @@ The 0.25° global grid call vary in size from zero a the poles to aroun 25km x 2
 
 ## Variables
 
+Most of these are superseded by finer `lctx_` columns ([Conditional
+variables](ctx.md)): `lctx_gdp_pc`, `lctx_gini`, `lctx_built_volume`,
+`lctx_pop_density`, the ERA5-Land weather and the `lctx_tt_*` travel times.
+The `wt_` columns stay until they are retired; night lights, HDI,
+elevation and skin temperature have no replacement yet.
+
 | column | WorldTensor layer | available years | weight | units |
 |---|---|---|---|---|
 | `wt_gdp_per_capita` | human_systems | 1990–2022 | population | GDP as USD per capita (PPP, constant 2021) |

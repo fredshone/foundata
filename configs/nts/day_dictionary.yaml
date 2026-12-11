@@ -2,6 +2,7 @@ column_mappings:
     IndividualID: pid
     DayID: did
     TravelWeekDay_B01ID: day
+    TravDay: travday  # day number in the travel week, 1-7
 
 day:
     1: monday

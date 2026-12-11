@@ -22,12 +22,14 @@ from pathlib import Path
 import polars as pl
 from loguru import logger
 
-from foundata import fix, location
+from foundata import fix, location, utils
 from foundata.utils import add_member_counts, sample_to_euro
 
 SOURCE = "france"
 COUNTRY = "fr"
 CONTINENT = "europe"
+# a survey with no more distinct diary dates than this has placeholders
+MIN_DISTINCT_DATES = 2
 
 HOUSEHOLDS_PATH = "households.parquet"
 PERSONS_PATH = "persons.parquet"
@@ -137,10 +139,25 @@ def load_survey(
             continent=pl.lit(CONTINENT),
             race=pl.lit("unknown"),
             day=pl.coalesce("person_day", "hh_day").fill_null("unknown"),
-            year=date.dt.year()
+            # many CEREMA surveys' dates are a day after the recorded
+            # weekday (trips and interview alike): moved back a day
+            date=utils.weekday_checked_date(
+                date, pl.coalesce("person_day", "hh_day")
+            ),
+        )
+        .with_columns(
+            # a survey whose dates are placeholders (arras_2014 has two)
+            date=pl.when(
+                pl.col("date").drop_nulls().n_unique() > MIN_DISTINCT_DATES
+            ).then(pl.col("date")),
+        )
+        .with_columns(
+            year=pl.coalesce(pl.col("date").dt.year(), date.dt.year())
             .fill_null(fallback_year(metadata))
             .cast(pl.Int32),
-            month=date.dt.month().cast(pl.Int8),
+            month=pl.coalesce(pl.col("date").dt.month(), date.dt.month()).cast(
+                pl.Int8
+            ),
             # each survey's weights sum to its own area's population, so
             # they are normalised within the survey before combining
             weight=(pl.col("weight") / pl.col("weight").mean()).cast(

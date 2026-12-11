@@ -473,3 +473,62 @@ def _weighted_mean(
             np.bincount(point, weight * value, minlength=n) / by_weight,
             np.bincount(point, fraction * value, minlength=n) / by_area,
         )
+
+
+def world_sample(
+    cache: Path,
+    var: str,
+    years: list[int],
+    config: Config | None = None,
+) -> tuple[np.ndarray, np.ndarray, dict]:
+    """*var*'s value in every cell of the world, pooled over *years*, with
+    a weight per value, for world ranges and shares (``foundata.bins``).
+
+    Each year takes its nearest layer on disk (so a layer used for two
+    years counts twice). A variable weighted by a weight layer (such as
+    ``population_count``) is weighted by that layer in the same year: the
+    world's people. An ``area`` variable is weighted by inhabited area:
+    cell area where that year's ``population_count`` is above 0 (plain
+    cell area, weight ``area``, if no variable uses ``population_count``
+    so it is not cached). NaN cells and cells of weight 0 are left out.
+
+    Returns the values and weights (float64) and what was used: weight
+    name and the years taken per layer.
+    """
+    config = config or default_config()
+    out = cache / "worldtensor"
+    manifest = json.loads((out / "manifest.json").read_text())
+    wvar = config.weight[var]
+    keys = _layer_years(manifest, var, years)
+    # inhabited area needs population_count, cached only if a variable
+    # uses it as a weight
+    pop = "population_count" if "population_count" in manifest else None
+    mask_var = wvar if wvar != AREA else pop
+    wkeys = _layer_years(manifest, mask_var, years) if mask_var else {}
+    g = WORLDTENSOR
+    lat = g.lat_edge0 + (np.arange(g.nlat) + 0.5) * g.step
+    cell_area = np.repeat(np.cos(np.radians(lat)), g.nlon)
+    counts: dict[tuple[str, str | None], int] = {}
+    for y in years:
+        k = (keys[y], wkeys.get(y))
+        counts[k] = counts.get(k, 0) + 1
+    values, weights = [], []
+    for (key, wkey), n in sorted(counts.items(), key=str):
+        layer = _load(out, manifest, var, key)
+        if wkey is None:
+            w = cell_area.copy()
+        else:
+            wl = np.nan_to_num(_load(out, manifest, mask_var, wkey))
+            w = wl if wvar != AREA else cell_area * (wl > 0)
+        keep = ~np.isnan(layer) & (w > 0)
+        values.append(layer[keep].astype(float))
+        weights.append(w[keep].astype(float) * n)
+    weight = "inhabited_area" if wvar == AREA and pop else wvar
+    return (
+        np.concatenate(values) if values else np.empty(0),
+        np.concatenate(weights) if weights else np.empty(0),
+        {
+            "weight": weight,
+            "years": [min(years), max(years)] if years else [],
+        },
+    )

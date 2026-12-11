@@ -295,6 +295,8 @@ def travel_date(attributes: pl.DataFrame, day_mapping: dict) -> pl.DataFrame:
     Travellers report their travel weekday (DIA_SEM, 2=Monday .. 6=Friday),
     which is the last such weekday before the interview. Non-travellers have
     no DIA_SEM, so the previous weekday before the interview is assumed.
+    ``date`` is kept only where the weekday was reported (travellers); for
+    the rest it is null, as their date is a guess.
     """
     interview_wd = pl.col("date").dt.weekday()  # Monday=1 .. Sunday=7
     reported = (interview_wd - (pl.col("day") - 1) + 6) % 7 + 1
@@ -307,7 +309,8 @@ def travel_date(attributes: pl.DataFrame, day_mapping: dict) -> pl.DataFrame:
     )
     offset = pl.coalesce(reported, previous_weekday)
     attributes = attributes.with_columns(
-        date=pl.col("date") - pl.duration(days=offset)
+        date=pl.col("date") - pl.duration(days=offset),
+        reported=reported.is_not_null(),
     )
     return attributes.with_columns(
         year=pl.col("date").dt.year().cast(pl.Int32),
@@ -317,7 +320,8 @@ def travel_date(attributes: pl.DataFrame, day_mapping: dict) -> pl.DataFrame:
         .replace_strict(
             {k - 1: v for k, v in day_mapping.items()}, default="unknown"
         ),
-    ).drop("date")
+        date=pl.when(pl.col("reported")).then(pl.col("date").cast(pl.Date)),
+    ).drop("reported")
 
 
 def load_trips(

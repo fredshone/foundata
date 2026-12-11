@@ -522,7 +522,7 @@ def load_persons_2021(root: str | Path, config: dict) -> pl.DataFrame:
         .when(pl.col("_employed") == "yes")
         .then(pl.lit("employed"))
         .otherwise(pl.lit("unemployed")),
-    ).drop(["_student", "_employed", "date"])
+    ).drop(["_student", "_employed"])
     # occupation only applies to workers, as in 2016 and 2010
     data = data.with_columns(
         occupation=pl.when(pl.col("employment") == "employed")
@@ -947,7 +947,6 @@ def load_persons_2016(
         "travel_month",
         "travel_dom",
         "weekday",
-        "date",
         "survey_date",
         "region_code",
         "home_zone",
@@ -1193,6 +1192,7 @@ def load_persons_2010(
     data = data.with_columns(
         year=pl.lit(2010, dtype=pl.Int32),
         month=pl.lit(None, dtype=pl.Int32),
+        date=pl.lit(None, dtype=pl.Date),
         day=pl.col("diary")
         .replace_strict(DIARY_DAY, default=None, return_dtype=pl.String)
         .fill_null("unknown"),

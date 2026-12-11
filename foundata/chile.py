@@ -18,7 +18,7 @@ from pathlib import Path
 import polars as pl
 from loguru import logger
 
-from foundata import fix, location
+from foundata import fix, location, utils
 
 SOURCE = "chile"
 COUNTRY = "cl"
@@ -202,7 +202,8 @@ def load_households(
         hid=pl.col("hid").cast(pl.String),
         year=date.dt.year().cast(pl.Int32),
         month=date.dt.month().cast(pl.Int8),
-        day=date.dt.strftime("%A").str.to_lowercase(),
+        day=utils.weekday_name(date),
+        date=date,
     )
     rate = pl.col("year").replace_strict(
         config["eur_per_clp"], return_dtype=pl.Float64
@@ -215,6 +216,7 @@ def load_households(
             "year",
             "month",
             "day",
+            "date",
             hh_size=pl.col("hh_size").cast(pl.Int32),
             hh_income=pl.when(pl.col("income_ok"))
             .then((pl.col("hh_income") * 12 * rate).round())

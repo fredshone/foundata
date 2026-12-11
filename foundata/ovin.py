@@ -151,6 +151,9 @@ def load_households(
         day=pl.col("day").replace_strict(config["day"], default="unknown"),
         year=pl.col("year").cast(pl.Int32),
         month=pl.col("month").cast(pl.Int8),
+        date=pl.concat_str(
+            "year", "month", "day_of_month", separator="-"
+        ).str.to_date("%Y-%-m-%-d", strict=False),
         dwelling=pl.lit("unknown"),
         ownership=pl.lit("unknown"),
     ).drop("day_of_month", "hh_lft1", "hh_lft2", "hh_lft3", "hh_lft4")

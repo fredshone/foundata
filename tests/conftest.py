@@ -6,6 +6,14 @@ import pytest
 from foundata import fix, utils
 
 
+@pytest.fixture(autouse=True)
+def empty_ctx_cache(tmp_path_factory, monkeypatch):
+    """Runs read an empty ctx cache, not the user's."""
+    from foundata import ctx
+
+    monkeypatch.setattr(ctx, "DEFAULT_CACHE", tmp_path_factory.mktemp("ctx"))
+
+
 @pytest.fixture(scope="session")
 def template_attributes():
     return utils.get_template_attributes()

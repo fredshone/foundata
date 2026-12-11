@@ -130,12 +130,11 @@ def load_households(root: str | Path, config: dict, year: int) -> pl.DataFrame:
     data = data.filter(pl.col("OP") == "1")
     data = data.select(column_mapping.keys()).rename(column_mapping)
 
-    # ODiN has no calendar-date column, but Jaar/Week/Weekdag together
-    # determine one exactly via ISO-week arithmetic. Weekdag is coded
-    # 1=Sunday..7=Saturday; ISO weekday is 1=Monday..7=Sunday.
-    iso_weekday = (pl.col("day").cast(pl.Int32, strict=False) - 2) % 7 + 1
-    jan4 = pl.date(pl.col("year").cast(pl.Int32, strict=False), 1, 4)
-    week1_monday = jan4 - pl.duration(days=jan4.dt.weekday() - 1)
+    # the diary date, from Jaar/Maand/Dag (Dag: "Rapportagedag", day of
+    # the month)
+    date = pl.concat_str(
+        "year", "month", "day_of_month", separator="-"
+    ).str.to_date("%Y-%-m-%-d", strict=False)
 
     data = data.with_columns(
         hh_income=household_income(
@@ -145,13 +144,8 @@ def load_households(root: str | Path, config: dict, year: int) -> pl.DataFrame:
         vehicles=pl.col("vehicles").cast(pl.Int32, strict=False),
         **household_members(year_config["hh_members_top_codes"]),
         hh_zone=pl.col("hh_zone").replace_strict(year_config["hh_zone"]),
-        survey_date=(
-            week1_monday
-            + pl.duration(
-                days=(pl.col("week").cast(pl.Int32, strict=False) - 1) * 7
-                + (iso_weekday - 1)
-            )
-        ).dt.strftime("%Y-%m-%d"),
+        date=date,
+        survey_date=date.dt.strftime("%Y-%m-%d"),
         day=pl.col("day").replace_strict(year_config["day"]),
         year=pl.col("year").cast(pl.Int32, strict=False),
         month=pl.col("month").cast(pl.Int8, strict=False),
@@ -189,7 +183,7 @@ def household_members(top_codes: dict | None) -> dict[str, pl.Expr]:
     `top_codes` (DANS 2024) HHLft1-3 are only yes/no flags and HHLft4 and
     hh_size are top-coded, so children are hh_size - adults where neither is
     top-coded. Top-coded adults are hh_size in households without children,
-    else null.
+    else null. Both are null where adults would outnumber hh_size.
     """
     lft = [pl.col(c).cast(pl.Int32, strict=False) for c in AGE_GROUPS]
     if top_codes is None:
@@ -202,9 +196,13 @@ def household_members(top_codes: dict | None) -> dict[str, pl.Expr]:
         .when(no_children & (size < top_codes["hh_size"]))
         .then(size)
     )
+    # a few households report more adults than members: both unknown
+    consistent = adults.is_null() | size.is_null() | (adults <= size)
     return {
-        "hh_adults": adults,
-        "hh_children": pl.when(no_children)
+        "hh_adults": pl.when(consistent).then(adults),
+        "hh_children": pl.when(~consistent)
+        .then(None)
+        .when(no_children)
         .then(pl.lit(0, pl.Int32))
         .when(size < top_codes["hh_size"])
         .then(size - adults),
