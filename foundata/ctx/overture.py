@@ -37,8 +37,9 @@ line):
 
 Circuity needs routing and is not computed yet.
 
-Licences: Overture places CDLA Permissive 2.0, transportation ODbL (so
-published derived tables must stay ODbL).
+Licences: Overture places CDLA Permissive 2.0 (Foursquare records Apache
+2.0), transportation ODbL (OpenStreetMap). The grid is internal; models
+and outputs built from it credit OpenStreetMap contributors and Overture.
 """
 
 import concurrent.futures as cf
@@ -545,7 +546,11 @@ def grid_tiles(g) -> pl.DataFrame:
         if not rows.size:
             continue
         ty = np.floor(b.y0 + (r0 + rows + 0.5) * b.dy).astype(np.int64)
-        tx = np.floor(b.x0 + (cols + 0.5) * b.dx).astype(np.int64)
+        # the grid reaches a fraction of a cell past +-180: those cells go
+        # to the edge tiles
+        tx = np.clip(np.floor(b.x0 + (cols + 0.5) * b.dx), -180, 179).astype(
+            np.int64
+        )
         keys, n = np.unique((ty + 90) * 1000 + (tx + 180), return_counts=True)
         for k, c in zip(keys.tolist(), n.tolist()):
             counts[k] = counts.get(k, 0) + c
@@ -573,7 +578,7 @@ def tile_cells(g, ty: int, tx: int) -> tuple[np.ndarray, np.ndarray]:
     rows, cols = rows + r0, cols + c0
     lat = b.y0 + (rows + 0.5) * b.dy
     lon = b.x0 + (cols + 0.5) * b.dx
-    keep = (np.floor(lat) == ty) & (np.floor(lon) == tx)
+    keep = (np.floor(lat) == ty) & (np.clip(np.floor(lon), -180, 179) == tx)
     return rows[keep], cols[keep]
 
 

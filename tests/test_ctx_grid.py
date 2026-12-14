@@ -362,5 +362,22 @@ def test_export(built, tmp_path):
     # 2015 takes the only kept epoch
     assert out["lctx_pop_density"][0] == full["lctx_pop_density"][0]
     assert out["iso3"][0] == "FRA"
+    readme = (dest / "README.md").read_text()
+    assert "`pop_density`" in readme and "CC BY 4.0" in readme
+    assert "OpenStreetMap contributors" in readme
+    assert "- `pop_density_2020.tif`" in readme
     with pytest.raises(ValueError):
         grid.export(built, tmp_path / "x", epochs=[1990])
+
+
+def test_export_country_tables(built, tmp_path):
+    src = built / "country"
+    src.mkdir(exist_ok=True)
+    pl.DataFrame({"iso3": ["FRA"], "year": [2020]}).write_parquet(
+        src / "annual.parquet"
+    )
+    dest = grid.export(built, tmp_path / "pkg")
+    assert (dest / "country" / "annual.parquet").exists()
+    assert "## Country tables" in (dest / "README.md").read_text()
+    bare = grid.export(built, tmp_path / "bare", country=False)
+    assert not (bare / "country").exists()

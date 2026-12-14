@@ -30,6 +30,9 @@ foundata ctx grid
 foundata ctx grid --overture --workers 6
 # a generation package with only the epochs needed
 foundata ctx export ~/foundata-grid -e 2025
+# the whole dataset, to archive: every epoch, the country tables (country/)
+# and a README with each layer's source and licence
+foundata ctx export ~/foundata-ctx-world -e all
 # lctx_ values at a coordinate in a year (-- before a negative longitude)
 foundata ctx lookup --cache ~/foundata-grid -- -0.1276 51.5072 2026
 # lctx_ and dctx_ values for a day there, with its weather
@@ -69,16 +72,17 @@ zstd-compressed, plus `meta.json`. A lookup reads one tile per layer.
   domain; cells within about 7 km of a country take the nearest) and
   `countries.parquet` (ISO 3166 alpha-3).
 
-**Size.** The full grid (7 epochs) is 1.13 GB: 32.2 million populated
-cells, about 8 bits per cell per layer after compression (zstd 22 saves
-7%, LERC 2%). Each epoch adds about 150 MB (population density, built
-share, built volume, non-residential share, SMOD); the static layers
-about 110 MB. Training uses the full grid; a generation package
-(`foundata ctx export`) needs only the epochs of the years it serves:
-261 MB with one epoch, 410 MB with two. Fewer code levels would shrink
-it further (64 levels: about 23% less; 16 levels: about 42%); with
-`--keep-work` the build keeps its intermediate fine bins (2.6 GB), so
-codes can be rebuilt without downloading again.
+**Size.** The full grid (7 epochs, with Overture) is 1.47 GB: 32.2
+million populated cells, about 8 bits per cell per layer after
+compression (zstd 22 saves 7%, LERC 2%). Each epoch adds about 150 MB
+(population density, built share, built volume, non-residential share,
+SMOD); the static layers about 110 MB, and the 20 Overture layers 358 MB.
+Training uses the full grid; a generation package (`foundata ctx
+export`) needs only the epochs of the years it serves: 620 MB with one
+epoch, 768 MB with two (without Overture: 261 and 410 MB). Fewer code
+levels would shrink it further (64 levels: about 23% less; 16 levels:
+about 42%); with `--keep-work` the build keeps its intermediate fine
+bins (2.6 GB), so codes can be rebuilt without downloading again.
 
 **Years.** The GHSL-based layers have epochs 2000–2030 every 5 years. A
 year between epochs interpolates their values; outside, the nearest
@@ -137,8 +141,14 @@ every populated 30″ cell, a 1° tile at a time (stored in
 them into grid layers like the others. A run then takes them from the
 household's cell instead. Reading a tile from Overture takes most of the
 time (90 s for London's; the metrics for its 14,400 cells take 2 s).
-Layers derived from the transportation theme are ODbL, so a published
-grid holding them must be too.
+Licences: the street layers (`intersection_density`, `dead_end_share`,
+`street_km_*`, `dist_major_road_m`) come from the transportation theme,
+OpenStreetMap data under ODbL; the place layers from the places theme
+(CDLA Permissive 2.0, Foursquare records Apache 2.0). The grid is kept
+internal and rebuilt with this pipeline, not published: models trained
+on it and outputs published from them credit "© OpenStreetMap
+contributors" and Overture Maps (ODbL's produced-work notice; the
+pipeline is the means to recreate the data).
 
 **Sample points.** A point zone is its point. A polygon zone takes up to
 50 centres of its populated GHSL 30″ pixels, drawn in proportion to
@@ -297,16 +307,14 @@ least 1% of the world's population.
 
 | Block | Module | State |
 |---|---|---|
-| World grid (GHSL, urban form, travel time, Köppen, GDP, Gini, country) | `grid.py` | built (1.13 GB, 2000–2030; 55 min) |
+| World grid (GHSL, urban form, travel time, Köppen, GDP, Gini, country) | `grid.py` | built (1.1 GB, 2000–2030; 55 min) |
 | Calendar and solar | `day.py` | computed |
 | Country indicators | `country.py` | built |
-| ERA5-Land weather (training) | `era5.py` | monthly built; daily in progress (about 30 min per CDS request, 6 at a time) |
-| Overture network and places | `overture.py` | per home zone (1,336 tiles); world grid run (`--overture`) not yet done |
+| ERA5-Land weather (training) | `era5.py` | monthly built; daily in progress (about 1.5–2 h per CDS request, 6 at a time; about 6 days left on 11 Dec 2026) |
+| Overture network and places | `overture.py` | on the world grid (14,843 tiles, 36 h; 20 layers, 358 MB) and per home zone |
 
 Next:
 
-- **Overture on the grid**: every populated 1° tile (about 15–20k,
-  roughly 2–3 days), at populated cell centres, as grid layers.
 - **Weather auto-fill** for generation, and a world sample of daily
   weather for bin end ranges.
 - **Terrain (FABDEM)**: the home zones touch 278–1,059 one-degree tiles

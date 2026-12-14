@@ -497,20 +497,31 @@ def ctx_export(
             "--epochs",
             "-e",
             help=(
-                "GHSL epochs to keep (repeatable or comma-separated); "
-                "years outside take the nearest. Default: all."
+                "GHSL epochs to keep (repeatable or comma-separated, or "
+                "'all'); years outside take the nearest. Default: all."
             ),
         ),
     ] = None,
+    country: Annotated[
+        bool,
+        typer.Option(
+            "--country/--no-country",
+            help="Include the country indicator tables (country/).",
+        ),
+    ] = True,
     cache: Annotated[
         Path, typer.Option("--cache", help="Cache directory (grid/ inside).")
     ] = ctx.DEFAULT_CACHE,
 ):
-    """Copy the world grid for generation, with only some epochs (for
-    example -e 2025,2030 for current and future schedules). Lookups then
-    read it with --cache DEST."""
-    eps = [int(e) for e in _split_commas(epochs)] if epochs else None
-    ctx.grid.export(Path(cache).expanduser(), Path(dest).expanduser(), eps)
+    """Copy the world grid as a self-contained package: the layers (only
+    some epochs if asked, for example -e 2025,2030 for current and future
+    schedules), the country tables and a README with sources and
+    licences. Lookups then read it with --cache DEST."""
+    names = _split_commas(epochs) if epochs else []
+    eps = None if not names or names == ["all"] else [int(e) for e in names]
+    ctx.grid.export(
+        Path(cache).expanduser(), Path(dest).expanduser(), eps, country=country
+    )
 
 
 @ctx_app.command("lookup")

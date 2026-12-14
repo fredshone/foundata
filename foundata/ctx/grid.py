@@ -47,8 +47,10 @@ population in the epoch nearest the survey year, by a hash of ``hid``
 the epochs either side; classes come from the nearer epoch.
 """
 
+import datetime as dt
 import json
 import shutil
+import subprocess
 import time
 import zipfile
 import zlib
@@ -896,10 +898,204 @@ def add_layers(
     (g.path / "meta.json").write_text(json.dumps(g.meta))
 
 
-def export(cache: Path, dest: Path, epochs: list[int] | None = None) -> Path:
-    """Copy the grid to *dest* for generation, keeping only *epochs*
-    (default: all) of the layers that change by epoch. A year outside the
-    kept epochs takes the nearest one. Returns *dest*."""
+# licence of each source family, for the package README
+LICENCES = {
+    "ghsl": ("GHSL R2023A, European Commission JRC", "CC BY 4.0"),
+    "access": (
+        "Nelson et al. 2019, doi:10.6084/m9.figshare.7638134",
+        "CC BY 4.0",
+    ),
+    "koppen": (
+        "Beck et al. 2023, doi:10.6084/m9.figshare.21789074",
+        "CC BY 4.0",
+    ),
+    "gdp_pc": ("Kummu et al. 2025, zenodo 18429133", "CC BY 4.0"),
+    "gini": ("Chrisendo et al. 2025, zenodo 16410778", "CC BY 4.0"),
+    "country": ("Natural Earth v5.1.2 admin 0", "public domain"),
+    "overture_places": (
+        "Overture Maps places theme",
+        "CDLA Permissive 2.0 (Foursquare records Apache 2.0)",
+    ),
+    "overture_streets": (
+        "Overture Maps transportation theme (OpenStreetMap)",
+        "ODbL 1.0",
+    ),
+}
+OVERTURE_STREETS = (
+    "intersection_density",
+    "dead_end_share",
+    "street_km_",
+    "dist_major_road_m",
+)
+COUNTRY_FILES = (
+    "annual.parquet",
+    "countries.parquet",
+    "fuel.parquet",
+    "vehicles.parquet",
+    "manifest.json",
+)
+ATTRIBUTION = (
+    "Contains data from OpenStreetMap © OpenStreetMap contributors (ODbL) "
+    "and Overture Maps Foundation."
+)
+
+
+def _family(var: str, spec: dict) -> str:
+    """The ``LICENCES`` key of numeric layer *var*."""
+    if str(spec.get("source", "")).startswith("Overture"):
+        streets = any(var.startswith(p) for p in OVERTURE_STREETS)
+        return "overture_streets" if streets else "overture_places"
+    return "access" if var.startswith("tt_") else "ghsl"
+
+
+def _build_info() -> dict:
+    """foundata version and git commit (best effort) for the README."""
+    from importlib import metadata
+
+    info = {"on": dt.date.today().isoformat()}
+    try:
+        info["foundata"] = metadata.version("foundata")
+    except metadata.PackageNotFoundError:
+        pass
+    try:
+        here = Path(__file__).parent
+        commit = subprocess.run(
+            ["git", "rev-parse", "--short", "HEAD"],
+            cwd=here,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        dirty = subprocess.run(
+            ["git", "status", "--porcelain"],
+            cwd=here,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout.strip()
+        info["commit"] = commit + (
+            " (with uncommitted changes)" if dirty else ""
+        )
+    except (OSError, subprocess.CalledProcessError):
+        pass
+    return info
+
+
+def _readme(meta: dict, files: list[str], country: bool, info: dict) -> str:
+    """The package README: layers, codes, sources, licences, rebuild."""
+    b = meta["base"]
+    eps = meta["epochs"]
+    lines = [
+        "# foundata world context grid",
+        "",
+        "Location context (`lctx_`) for any coordinate on Earth, as used by "
+        "foundata for training and generation. Built by "
+        "`foundata ctx grid --overture`; read with "
+        "`foundata.ctx.grid.Grid.open(<this folder>)` or "
+        "`foundata ctx lookup --cache <this folder> -- LON LAT YEAR`.",
+        "",
+        "- Built: " + ", ".join(f"{k} {v}" for k, v in info.items()),
+        f"- Grid: EPSG:4326, {abs(b['dx']) * 3600:.0f}″ cells "
+        f"({b['nx']} x {b['ny']}), origin ({b['x0']:.6f}, {b['y0']:.6f})",
+        f"- Epochs: {', '.join(map(str, eps))} (a year between two epochs "
+        "interpolates them; outside, the nearest)",
+        "- Only populated cells (at least one person in some epoch, "
+        "`populated.tif`) hold values; a lookup elsewhere takes the nearest "
+        "populated cell.",
+        "",
+        "## Codes",
+        "",
+        "Each numeric layer is a 1-byte GeoTIFF (zstd) of codes 1-255, "
+        "equal population-weighted world quantiles; 0 is no data. "
+        "`meta.json` gives, per layer, each code's `lower` and `upper` bound "
+        "and its representative `values` (the population-weighted mean "
+        "inside it). Class layers (SMOD, Köppen, country, GDP and Gini "
+        "regions) store ids decoded by `meta.json`, `countries.parquet` and "
+        "`econ.parquet`.",
+        "",
+        "## Layers",
+        "",
+        "| Layer | Units | Epochs | Source | Licence |",
+        "|---|---|---|---|---|",
+    ]
+    for var, spec in meta["numeric"].items():
+        src, lic = LICENCES[_family(var, spec)]
+        if spec.get("source"):
+            # Overture: the release (densities and shares within the
+            # radius; distances to the nearest, capped)
+            src = spec["source"].split(",")[0]
+        lines.append(
+            f"| `{var}` | {spec.get('units', '')} | "
+            f"{'yes' if spec['epochs'] else 'static'} | {src} | {lic} |"
+        )
+    for var, key, units, by_epoch in (
+        ("smod", "ghsl", "class (GHSL degree of urbanisation)", "yes"),
+        ("koppen", "koppen", "class (12 Köppen-Geiger classes)", "static"),
+        (
+            "econ_gdp_pc",
+            "gdp_pc",
+            "PPP 2017 int. $ by region and year",
+            "yearly",
+        ),
+        ("econ_gini", "gini", "Gini by region and year", "yearly"),
+        ("country", "country", "ISO 3166 alpha-3", "static"),
+    ):
+        src, lic = LICENCES[key]
+        lines.append(f"| `{var}` | {units} | {by_epoch} | {src} | {lic} |")
+    if country:
+        lines += [
+            "",
+            "## Country tables (`country/`)",
+            "",
+            "Indicators by country and year (`annual.parquet`; sources in "
+            "`manifest.json`): World Bank indicators and ILOSTAT (CC BY "
+            "4.0), World Bank Global Fuel Prices (ODbL 1.0), WHO GHO "
+            "registered vehicles (CC BY-NC-SA 3.0 IGO, non-commercial).",
+        ]
+    lines += [
+        "",
+        "## Licences and attribution",
+        "",
+        "Each layer keeps its source's licence (table above); this folder "
+        "is a collection of them. It is kept for internal use and rebuilt "
+        "with the foundata pipeline, not published. Models trained on it "
+        "and outputs published from them must credit:",
+        "",
+        f"> {ATTRIBUTION}",
+        "",
+        "and cite the other sources above. Overture densities and shares "
+        "count within 1 km of the cell centre; distances are to the nearest "
+        "feature, capped at 5 km. The country table's fuel prices (World "
+        "Bank Global Fuel Prices) are also ODbL: credit the World Bank when "
+        "using `fuel_affordability`. The WHO data is non-commercial.",
+        "",
+        "## Rebuilding",
+        "",
+        "```bash",
+        "foundata ctx grid --overture --workers 6   # about 1 h + 36 h",
+        "foundata ctx build <locations> --country   # country tables",
+        "foundata ctx export <dest> -e all",
+        "```",
+        "",
+        "## Files",
+        "",
+        *[f"- `{f}`" for f in sorted(files)],
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def export(
+    cache: Path,
+    dest: Path,
+    epochs: list[int] | None = None,
+    country: bool = True,
+) -> Path:
+    """Copy the grid to *dest*, keeping only *epochs* (default: all) of the
+    layers that change by epoch; a year outside the kept epochs takes the
+    nearest one. With *country*, the country tables go to ``country/``
+    when built. Writes a ``README.md`` (layers, codes, sources, licences).
+    Returns *dest*."""
     g = Grid.open(cache)
     if g is None:
         raise FileNotFoundError("no world grid: run foundata ctx grid")
@@ -927,7 +1123,20 @@ def export(cache: Path, dest: Path, epochs: list[int] | None = None) -> Path:
     for f in files:
         shutil.copy2(g.path / f, dest / f)
     (dest / "meta.json").write_text(json.dumps(meta))
-    size = sum((dest / f).stat().st_size for f in [*files, "meta.json"])
+    files.append("meta.json")
+    src = g.path.parent / "country"
+    has_country = country and (src / "annual.parquet").exists()
+    if has_country:
+        (dest / "country").mkdir(exist_ok=True)
+        for f in COUNTRY_FILES:
+            if (src / f).exists():
+                shutil.copy2(src / f, dest / "country" / f)
+                files.append(f"country/{f}")
+    (dest / "README.md").write_text(
+        _readme(meta, files, has_country, _build_info())
+    )
+    files.append("README.md")
+    size = sum((dest / f).stat().st_size for f in files)
     logger.info(
         f"ctx grid: exported epochs {keep} to {dest}, {size / 1e6:.0f} MB"
     )
