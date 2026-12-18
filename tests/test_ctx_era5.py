@@ -184,6 +184,80 @@ def test_extract_hourly(tmp_path):
     )
 
 
+def test_extract_snow_and_fill(tmp_path):
+    path = hourly_file(tmp_path / "h.nc", "2019-05-13", 72)
+    ds = xr.open_dataset(path).load()
+    ds.close()
+    snow = ds[["sde"]].copy()
+    snow["sde"] = snow["sde"] + 0.03  # 3 cm everywhere on land
+    snow["sde"][:, :, 0] = np.nan
+    snow.to_netcdf(tmp_path / "s.nc")
+    wanted = pl.DataFrame(
+        {
+            "location_key": ["nl/point/a", "nl/zone/b"],
+            "date": [dt.date(2019, 5, 14), dt.date(2019, 5, 14)],
+        }
+    )
+    got = era5.extract_snow(tmp_path / "s.nc", locations(), wanted)
+    assert got["snow_depth_m"].to_list() == [
+        pytest.approx(0.03),
+        pytest.approx(0.03),
+    ]
+    # a file without snow depth is an error, not silent NaN
+    ds.drop_vars("sde").to_netcdf(tmp_path / "nosnow.nc")
+    with pytest.raises(ValueError):
+        era5.extract_snow(tmp_path / "nosnow.nc", locations(), wanted)
+    # only missing values are filled; known ones and other columns kept
+    table = pl.DataFrame(
+        {
+            "location_key": ["nl/point/a", "nl/zone/b", "nl/point/a"],
+            "date": [dt.date(2019, 5, 14)] * 2 + [dt.date(2019, 5, 15)],
+            "precip_mm": [1.0, 2.0, 3.0],
+            "snow_depth_m": pl.Series([float("nan"), 0.5, float("nan")]),
+        }
+    ).with_columns(pl.col("snow_depth_m").cast(pl.Float32))
+    out = era5.fill_snow(table, got)
+    assert out.columns == table.columns
+    assert out["precip_mm"].to_list() == [1.0, 2.0, 3.0]
+    depth = out["snow_depth_m"].to_list()
+    assert depth[0] == pytest.approx(0.03) and depth[1] == 0.5
+    assert np.isnan(depth[2])  # nothing fetched for that day
+
+
+def test_precip_totals_and_patch(tmp_path):
+    # 00 UTC on 1 May .. 1 June: each the day before's total (24 mm)
+    path = hourly_file(tmp_path / "h.nc", "2019-05-01", 24 * 31 + 1)
+    got = era5.extract_precip_totals(path, locations(), ["nl/point/a"])
+    # 30 April has one day only: incomplete, dropped
+    assert got.select("year", "month").rows() == [(2019, 5)]
+    assert got["precip_mm"][0] == pytest.approx(24.0, abs=1e-3)
+    table = pl.DataFrame(
+        {
+            "location_key": ["nl/point/a", "nl/point/a"],
+            "year": pl.Series([2019, 2019], dtype=pl.Int32),
+            "month": pl.Series([4, 5], dtype=pl.Int32),
+            "t2m_mean_c": [9.0, 12.0],
+            "precip_mm": pl.Series([1.0, 12.0], dtype=pl.Float32),
+        }
+    )
+    out = era5.patch_precip(table, got)
+    assert out.columns == table.columns
+    assert out["precip_mm"].to_list() == [1.0, pytest.approx(24.0, abs=1e-3)]
+    assert out["t2m_mean_c"].to_list() == [9.0, 12.0]
+
+
+def test_monthly_requests_add_hourly_precip():
+    region = era5.Region("x", ["k"], [53.0, 4.0, 52.0, 5.0])
+    region.years = {2019, 2022, 2023}
+    reqs = {r["id"]: r for r in era5.requests(region)}
+    assert reqs["x_month_2019-2019"]["precip_parts"] == []
+    parts = reqs["x_month_2022-2023"]["precip_parts"]
+    assert [p["year"] for p in parts] == [["2022"], ["2023"], ["2024"]]
+    assert all(p["dataset"] == era5.HOURLY for p in parts)
+    assert parts[0]["time"] == ["00:00"] and len(parts[0]["day"]) == 31
+    assert parts[-1]["month"] == ["01"] and parts[-1]["day"] == ["01"]
+
+
 def test_extract_hourly_joins_files(tmp_path):
     first = hourly_file(tmp_path / "a.nc", "2019-05-13", 24)
     second = hourly_file(tmp_path / "b.nc", "2019-05-14", 24)
@@ -301,3 +375,10 @@ def test_to_attributes_day_month_and_year(tmp_path):
     # snow only on dated days (2 cm >= 1 cm)
     assert out["dctx_snow"].to_list() == [True, None, None, None, None]
     assert out.columns[-4:] == era5.value_columns()
+    # a file without snow depth (NaN) leaves snow unknown, not true
+    daily.with_columns(
+        snow_depth_m=pl.lit(float("nan"), pl.Float32)
+    ).write_parquet(cache / "era5" / "day" / "x.parquet")
+    out = era5.to_attributes(attrs, locations(), cache)
+    assert out["dctx_snow"].to_list() == [None] * 5
+    assert out["dctx_apparent_c"][0] == 15.0

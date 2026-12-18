@@ -27,11 +27,13 @@ The 0.25° global grid call vary in size from zero a the poles to aroun 25km x 2
 
 ## Variables
 
-Most of these are superseded by finer `lctx_` columns ([Conditional
-variables](ctx.md)): `lctx_gdp_pc`, `lctx_gini`, `lctx_built_volume`,
-`lctx_pop_density`, the ERA5-Land weather and the `lctx_tt_*` travel times.
-The `wt_` columns stay until they are retired; night lights, HDI,
-elevation and skin temperature have no replacement yet.
+Several overlap finer `lctx_` columns ([Conditional variables](ctx.md)):
+`lctx_gdp_pc`, `lctx_gini`, `lctx_built_volume`, `lctx_pop_density`, the
+ERA5-Land weather and the `lctx_tt_*` travel times. Both are kept: the
+`wt_` layers are part of the context package. They are cached in the
+ctx cache's `worldtensor/` (`foundata ctx worldtensor` fills 2000–2025),
+lookups at new locations read the location's cell in the nearest cached
+year (`worldtensor.point_values`), and `foundata ctx export` copies them.
 
 | column | WorldTensor layer | available years | weight | units |
 |---|---|---|---|---|

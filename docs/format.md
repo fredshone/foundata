@@ -205,19 +205,33 @@ to 0.5, 10 above. The count then steps down (10, 5, 3) while more than one
 bin holds a single country, or more than a fifth of bins are thin. `age`
 is fixed at 10.
 
+**Feasible range.** End bins also reach to the feasible range of any
+input, `min` and `max` in the [context schema](context_schema.md):
+`dctx_apparent_c` runs from −70 °C, for example, so a day colder than
+any diary still has a bin and a stated range.
+
 **Reuse.** The bins are saved in `bins.json`. A later run reuses them,
-from `<output>/bins.json` or `--bins`, and warns for each variable the
-current data would bin differently, for example after adding a source.
-`--rebin` recomputes them. `foundata bin --bins bins.json` applies them to
+from `<output>/bins.json` or `--bins`, else from the bin cache
+(`--bin-cache`, default `~/Data/foundata/cache/bins/`), which keeps a
+copy per run configuration (sources, binned columns, bin settings) with
+its `key.json`. It warns for each variable the current data would bin
+differently, for example after adding a source. `--rebin` recomputes
+them. `foundata bin --bins bins.json` applies them to
 any attributes file. The parquet file also carries `bins.json` in its
 metadata, under the key `bins`.
 
-**bins.json** has, per variable: the count (`n_bins`), `w`, any `steps`
-down and `override`, `zero_bin`, the inner `edges`, `labels`,
-`data_range` (the diaries' range), `world` (its weight, years pooled and
-range; null without a world layer), and `bins`: per bin its `label`,
-`lower` and `upper` (`-inf` and `inf` at the open ends), `row_share` and
-`world_share`. The world share is weighted by population, or by inhabited
+**bins.json** (version 2) has, per variable: `units`, the count
+(`n_bins`), `w`, any `steps` down and `override`, `zero_bin`, the inner
+`edges`, `labels`, `range` (the real values the bins span: the diaries',
+the world's and the feasible range together), `data_range` (the
+diaries' range), `world` (its weight, years pooled and range; null
+without a world layer), `feasible`, and `bins`: per bin its `label`,
+`lower` and `upper` (which values fall in it: `-inf` and `inf` at the
+open ends), `range` (the real values it stands for, in `units`),
+`row_share` and `world_share`. `unbinned` gives the numeric columns
+left as they are (`year`, `hh_size`, ...) with units and ranges, and
+`categories` each categorical column's values (the schema's set, then
+any others seen). The world share is weighted by population, or by inhabited
 area for `area`-weighted layers (climate, elevation).
 
 **bin_coverage.csv** has a row per variable and bin: `rows`, `row_share`,

@@ -66,7 +66,17 @@ from rasterio.transform import Affine
 from rasterio.windows import Window
 from scipy import ndimage
 
-from foundata.ctx import LPREFIX, access, econ, ghsl, koppen, raster, urban
+from foundata.ctx import (
+    LPREFIX,
+    access,
+    econ,
+    ghsl,
+    koppen,
+    raster,
+    schema,
+    urban,
+)
+from foundata.gridjoin import worldtensor as wt_mod
 from foundata.gridjoin import zones as zones_mod
 
 SUBDIR = "grid"
@@ -912,6 +922,10 @@ LICENCES = {
     "gdp_pc": ("Kummu et al. 2025, zenodo 18429133", "CC BY 4.0"),
     "gini": ("Chrisendo et al. 2025, zenodo 16410778", "CC BY 4.0"),
     "country": ("Natural Earth v5.1.2 admin 0", "public domain"),
+    "climate": (
+        "WorldTensor (zenodo 19047618) annual ERA5 (Copernicus)",
+        "CC BY 4.0 (ERA5; see the WorldTensor record)",
+    ),
     "overture_places": (
         "Overture Maps places theme",
         "CDLA Permissive 2.0 (Foursquare records Apache 2.0)",
@@ -919,6 +933,11 @@ LICENCES = {
     "overture_streets": (
         "Overture Maps transportation theme (OpenStreetMap)",
         "ODbL 1.0",
+    ),
+    "worldtensor": (
+        "WorldTensor (zenodo 19047618): ERA5, GHSL, GPW, Kummu, HDI, "
+        "night lights, GMTED2010, Weiss et al. 2018",
+        "per layer, see the WorldTensor record",
     ),
 }
 OVERTURE_STREETS = (
@@ -981,18 +1000,32 @@ def _build_info() -> dict:
     return info
 
 
-def _readme(meta: dict, files: list[str], country: bool, info: dict) -> str:
+def _readme(
+    meta: dict,
+    files: list[str],
+    country: bool,
+    info: dict,
+    wt: dict | None = None,
+) -> str:
     """The package README: layers, codes, sources, licences, rebuild."""
     b = meta["base"]
     eps = meta["epochs"]
     lines = [
-        "# foundata world context grid",
+        "# foundata context package",
         "",
-        "Location context (`lctx_`) for any coordinate on Earth, as used by "
-        "foundata for training and generation. Built by "
-        "`foundata ctx grid --overture`; read with "
-        "`foundata.ctx.grid.Grid.open(<this folder>)` or "
-        "`foundata ctx lookup --cache <this folder> -- LON LAT YEAR`.",
+        "The context foundata derives from a location and a time, for any "
+        "coordinate on Earth, as used for training and generation: the "
+        "world grid (`lctx_`, with the default weather), the country "
+        "tables and the WorldTensor layers (`wt_`). The daily calendar and "
+        "solar values (`dctx_`) are computed by foundata from the location "
+        "and date; the weather is given, or defaults from `climate.tif`. "
+        "Read with `foundata ctx lookup --cache <this folder> -- LON LAT "
+        "DATE` or `foundata.ctx.context.at(..., cache=<this folder>)`.",
+        "",
+        "**`SCHEMA.md`** (and `schema.json`) lists every column: the "
+        "context it depends on (survey, location, year, month, date), its "
+        "units and feasible range, and how inference gets it (looked up "
+        "here, computed, or given by the user with a default).",
         "",
         "- Built: " + ", ".join(f"{k} {v}" for k, v in info.items()),
         f"- Grid: EPSG:4326, {abs(b['dx']) * 3600:.0f}″ cells "
@@ -1042,6 +1075,40 @@ def _readme(meta: dict, files: list[str], country: bool, info: dict) -> str:
     ):
         src, lic = LICENCES[key]
         lines.append(f"| `{var}` | {units} | {by_epoch} | {src} | {lic} |")
+    if "climate" in meta:
+        c = meta["climate"]
+        src, lic = LICENCES["climate"]
+        lines.append(
+            f"| `climate` | default `apparent_c` (C), `precip_mm` (mm/day), "
+            f"{c['resolution_deg']} deg | {c['year']} | {src}; dew point "
+            f"{c['dew_point']} | {lic} |"
+        )
+    if wt:
+        src, lic = LICENCES["worldtensor"]
+        lines += [
+            "",
+            "## WorldTensor layers (`worldtensor/`)",
+            "",
+            "The `wt_` columns: 0.25 degree layers (721 x 1440, rows south "
+            "to north, columns from longitude 0 east), one compressed "
+            "`.npz` per variable and year, listed in `manifest.json`. A "
+            "lookup reads the location's cell in the nearest year here "
+            "(`foundata.gridjoin.worldtensor.point_values`). Source: "
+            f"{src}; licence: {lic}.",
+            "",
+            "| Layer | Units | Years |",
+            "|---|---|---|",
+        ]
+        for var, e in wt.items():
+            yrs = e["available"]
+            span = (
+                ("static" + (f" ({e['year']})" if e.get("year") else ""))
+                if e["static"]
+                else f"{min(yrs)}-{max(yrs)}"
+                if len(yrs) > 1
+                else str(yrs[0])
+            )
+            lines.append(f"| `wt_{var}` | {e.get('units') or ''} | {span} |")
     if country:
         lines += [
             "",
@@ -1073,6 +1140,8 @@ def _readme(meta: dict, files: list[str], country: bool, info: dict) -> str:
         "",
         "```bash",
         "foundata ctx grid --overture --workers 6   # about 1 h + 36 h",
+        "foundata ctx climate                       # weather defaults",
+        "foundata ctx worldtensor                   # wt_ layers 2000-2025",
         "foundata ctx build <locations> --country   # country tables",
         "foundata ctx export <dest> -e all",
         "```",
@@ -1090,12 +1159,16 @@ def export(
     dest: Path,
     epochs: list[int] | None = None,
     country: bool = True,
+    worldtensor: bool = True,
 ) -> Path:
-    """Copy the grid to *dest*, keeping only *epochs* (default: all) of the
-    layers that change by epoch; a year outside the kept epochs takes the
-    nearest one. With *country*, the country tables go to ``country/``
-    when built. Writes a ``README.md`` (layers, codes, sources, licences).
-    Returns *dest*."""
+    """Copy the context package to *dest*: the grid, keeping only *epochs*
+    (default: all) of the layers that change by epoch (a year outside the
+    kept epochs takes the nearest one); with *country*, the country tables
+    (``country/``) when built; with *worldtensor*, the cached WorldTensor
+    layers (``worldtensor/``) for every year from the first kept epoch to
+    the last (one epoch: its year). Writes the context schema
+    (``SCHEMA.md``, ``schema.json``) and a ``README.md`` (layers, codes,
+    sources, licences). Returns *dest*."""
     g = Grid.open(cache)
     if g is None:
         raise FileNotFoundError("no world grid: run foundata ctx grid")
@@ -1120,6 +1193,8 @@ def export(
         str(e): meta["smod"]["weights"][str(e)] for e in keep
     }
     files += [_file("smod", e) for e in keep]
+    if "climate" in meta:
+        files.append(meta["climate"]["file"])
     for f in files:
         shutil.copy2(g.path / f, dest / f)
     (dest / "meta.json").write_text(json.dumps(meta))
@@ -1132,8 +1207,16 @@ def export(
             if (src / f).exists():
                 shutil.copy2(src / f, dest / "country" / f)
                 files.append(f"country/{f}")
+    wt_meta = None
+    if worldtensor and (cache / "worldtensor" / "manifest.json").exists():
+        years = list(range(keep[0], keep[-1] + 1))
+        files += wt_mod.export(cache, dest, years)
+        wt_meta = json.loads(
+            (dest / "worldtensor" / "manifest.json").read_text()
+        )
+    files += schema.write(dest)
     (dest / "README.md").write_text(
-        _readme(meta, files, has_country, _build_info())
+        _readme(meta, files, has_country, _build_info(), wt_meta)
     )
     files.append("README.md")
     size = sum((dest / f).stat().st_size for f in files)

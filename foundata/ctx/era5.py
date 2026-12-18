@@ -41,6 +41,7 @@ else the mean of its year's months.
 
 import concurrent.futures as cf
 import datetime as dt
+import json
 import shutil
 import threading
 import time
@@ -71,6 +72,14 @@ CLIMATOLOGY = (1991, 2020)
 PAD_DEG = 0.2
 TILE_DEG = 1.0  # homes in touching tiles share a request
 YEARS_PER_REQUEST = 10  # monthly means
+# from this year, CDS's ERA5-Land monthly means of precipitation are wrong
+# for some months (2023 about half: the mean of the field accumulated
+# since 00 UTC, not of the daily totals; checked against the hourly
+# product, December 2026): monthly precipitation is instead the mean of
+# daily totals from the hourly product (its 00 UTC value, the day
+# before's total)
+HOURLY_PRECIP_SINCE = 2022
+PRECIP_FIXED = "precip_from_hourly.json"  # monthly files patched so
 MAX_CELLS = 5  # nearest valid cell within this many cells
 WET_MM = 0.1
 AM_PEAK = range(6, 9)
@@ -277,6 +286,36 @@ def _padding(date: dt.date, region: Region) -> list[int]:
     return [0] + [-1] * (max(offsets) > 0) + [1] * (min(offsets) < 0)
 
 
+def _precip_parts(years: list[int], area: list[float]) -> list[dict]:
+    """Hourly-product requests for the daily precipitation totals of
+    *years* from ``HOURLY_PRECIP_SINCE`` (00 UTC values of every day, and
+    1 January after the last year once it is past)."""
+    recent = [y for y in years if y >= HOURLY_PRECIP_SINCE]
+    base = {
+        "dataset": HOURLY,
+        "variable": ["total_precipitation"],
+        "time": ["00:00"],
+        "area": area,
+        "data_format": "netcdf",
+        "download_format": "unarchived",
+    }
+    parts = [
+        base
+        | {
+            "year": [str(y)],
+            "month": [f"{m:02d}" for m in range(1, 13)],
+            "day": [f"{d:02d}" for d in range(1, 32)],
+        }
+        for y in recent
+    ]
+    if recent and dt.date(max(recent) + 1, 1, 1) < dt.date.today():
+        parts.append(
+            base
+            | {"year": [str(max(recent) + 1)], "month": ["01"], "day": ["01"]}
+        )
+    return parts
+
+
 def requests(region: Region) -> list[dict]:
     """The work items of *region*, each with ``id``, ``dataset`` and
     ``parts`` (CDS requests fetched together; ``month`` for hourly ones).
@@ -309,6 +348,7 @@ def requests(region: Region) -> list[dict]:
             {
                 "id": f"{region.name}_month_{years[0]}-{years[-1]}",
                 "dataset": MONTHLY,
+                "precip_parts": _precip_parts(years, region.area),
                 "parts": [
                     {
                         "product_type": ["monthly_averaged_reanalysis"],
@@ -450,6 +490,143 @@ def _zones(locations: pl.DataFrame, keys: list[str]) -> tuple:
     return rows, zones_mod.from_table(rows.to_arrow())
 
 
+def _local_day(
+    hours: np.ndarray, tz: str | None, date: dt.date
+) -> np.ndarray | None:
+    """Indices into *hours* (UTC, as integer hours) of the 24 hours of the
+    local *date* in time zone *tz* (UTC if unknown); None if any is
+    missing."""
+    offset = round(day.utc_offset_h(tz, date)) if tz else 0
+    start = np.datetime64(date, "h").astype(np.int64) - offset
+    need = np.arange(start, start + 24)
+    idx = np.searchsorted(hours, need)
+    if idx[-1] >= hours.size or not np.array_equal(hours[idx], need):
+        return None
+    return idx
+
+
+def extract_snow(
+    path: Path | list[Path],
+    locations: pl.DataFrame,
+    wanted: pl.DataFrame,
+) -> pl.DataFrame:
+    """``snow_depth_m`` (mean over the local day) per (``location_key``,
+    ``date``) in *wanted*, from hourly files holding snow depth only."""
+    ds, lat, lon, times = _open(path)
+    rows, zones = _zones(locations, wanted["location_key"].unique().to_list())
+    if "sde" not in ds:
+        ds.close()
+        raise ValueError("no snow depth in the file")
+    valid = ~np.isnan(ds["sde"].isel(time=0).values)
+    cells = zone_cells(zones, lat, lon, valid)
+    sde = zone_series(ds["sde"].values, cells)
+    ds.close()
+    zone_of = {k: i for i, k in enumerate(rows["location_key"].to_list())}
+    tz = dict(
+        zip(
+            rows["location_key"].to_list(),
+            day.time_zones(rows["lon"].to_numpy(), rows["lat"].to_numpy()),
+        )
+    )
+    hours = times.astype(np.int64)
+    keys, dates, depth = [], [], []
+    for key, date in wanted.select("location_key", "date").iter_rows():
+        idx = _local_day(hours, tz[key], date)
+        if idx is None or key not in zone_of:
+            continue
+        v = sde[zone_of[key], idx]
+        if np.isnan(v).all():
+            continue
+        keys.append(key)
+        dates.append(date)
+        depth.append(max(float(np.nanmean(v)), 0.0))
+    return pl.DataFrame(
+        {"location_key": keys, "date": dates, "snow_depth_m": depth},
+        schema={
+            "location_key": pl.String,
+            "date": pl.Date,
+            "snow_depth_m": pl.Float32,
+        },
+    )
+
+
+def extract_precip_totals(
+    path: Path | list[Path], locations: pl.DataFrame, keys: list[str]
+) -> pl.DataFrame:
+    """``precip_mm`` per (``location_key``, ``year``, ``month``): the mean
+    daily total over the complete UTC months in hourly files of 00 UTC
+    precipitation (each the total of the day before)."""
+    ds, lat, lon, times = _open(path)
+    rows, zones = _zones(locations, keys)
+    valid = ~np.isnan(ds["tp"].isel(time=0).values)
+    cells = zone_cells(zones, lat, lon, valid)
+    tp = zone_series(ds["tp"].values, cells)
+    ds.close()
+    at00 = times.astype("datetime64[h]").astype(np.int64) % 24 == 0
+    days = (
+        times[at00].astype("datetime64[D]") - np.timedelta64(1, "D")
+    ).astype("datetime64[D]")
+    table = pl.DataFrame(
+        {
+            "location_key": np.repeat(
+                rows["location_key"].to_numpy(), days.size
+            ),
+            "date": np.tile(days, len(rows)),
+            "total": (tp[:, at00] * 1000).ravel(),
+        }
+    ).drop_nans("total")
+    return (
+        table.with_columns(
+            year=pl.col("date").dt.year().cast(pl.Int32),
+            month=pl.col("date").dt.month().cast(pl.Int32),
+        )
+        .group_by("location_key", "year", "month")
+        .agg(
+            pl.col("total").mean().cast(pl.Float32).alias("precip_mm"),
+            pl.len().alias("days"),
+            pl.col("date").first().dt.month_end().dt.day().alias("in_month"),
+        )
+        .filter(pl.col("days") == pl.col("in_month"))
+        .drop("days", "in_month")
+    )
+
+
+def patch_precip(table: pl.DataFrame, totals: pl.DataFrame) -> pl.DataFrame:
+    """*table* (a monthly cache file) with ``precip_mm`` from *totals*
+    where it has them."""
+    return (
+        table.join(
+            totals.rename({"precip_mm": "_p"}),
+            on=["location_key", "year", "month"],
+            how="left",
+        )
+        .with_columns(
+            pl.coalesce("_p", "precip_mm").cast(pl.Float32).alias("precip_mm")
+        )
+        .drop("_p")
+    )
+
+
+def fill_snow(table: pl.DataFrame, snow: pl.DataFrame) -> pl.DataFrame:
+    """*table* (a daily cache file) with its missing (NaN or null)
+    ``snow_depth_m`` taken from *snow*."""
+    return (
+        table.join(
+            snow.rename({"snow_depth_m": "_snow"}),
+            on=["location_key", "date"],
+            how="left",
+        )
+        .with_columns(
+            pl.col("snow_depth_m")
+            .fill_nan(None)
+            .fill_null(pl.col("_snow"))
+            .fill_null(float("nan"))
+            .cast(pl.Float32)
+        )
+        .drop("_snow")
+    )
+
+
 def extract_hourly(
     path: Path | list[Path],
     locations: pl.DataFrame,
@@ -475,11 +652,8 @@ def extract_hourly(
     records = []
     for key, date in wanted.select("location_key", "date").iter_rows():
         i = zone_of[key]
-        offset = round(day.utc_offset_h(tz[key], date)) if tz[key] else 0
-        start = np.datetime64(date, "h").astype(np.int64) - offset
-        need = np.arange(start, start + 24)
-        idx = np.searchsorted(hours, need)
-        if idx[-1] >= hours.size or not np.array_equal(hours[idx], need):
+        idx = _local_day(hours, tz[key], date)
+        if idx is None:
             continue  # an hour of the local day is not in the file
         t = series["t2m"][i, idx] - 273.15
         if np.isnan(t).all():
@@ -567,15 +741,43 @@ def _retrieve(dataset: str, request: dict, target: Path) -> Path:
     return target
 
 
+PRECIP_LOCK = threading.Lock()
+
+
+def _precip_fixed(out: Path) -> set[str]:
+    path = out / "month" / PRECIP_FIXED
+    return set(json.loads(path.read_text())) if path.exists() else set()
+
+
+def _mark_precip_fixed(out: Path, rid: str) -> None:
+    with PRECIP_LOCK:
+        done = _precip_fixed(out) | {rid}
+        (out / "month" / PRECIP_FIXED).write_text(json.dumps(sorted(done)))
+
+
+def _lacks_snow(path: Path) -> bool:
+    """Whether a daily cache file has rows without snow depth."""
+    s = pl.read_parquet(path, columns=["snow_depth_m"])["snow_depth_m"]
+    return bool(s.is_nan().any() or s.is_null().any())
+
+
 def build(
     attributes: pl.DataFrame,
     locations: pl.DataFrame,
     cache: Path,
     workers: int = 4,
     limit: int | None = None,
+    snow_only: bool = False,
+    precip_only: bool = False,
 ) -> None:
     """Fetch and extract every request the homes of *attributes* need
-    that is not already in the cache (*limit*: at most that many)."""
+    that is not already in the cache (*limit*: at most that many).
+
+    With *snow_only*, instead re-request snow depth alone for the daily
+    files that lack it (CDS sometimes drops it from a file) and fill it
+    in. With *precip_only*, instead patch the monthly files' precipitation
+    from ``HOURLY_PRECIP_SINCE`` with daily totals (new monthly files get
+    it as they are built)."""
     out = cache / SUBDIR
     (out / "day").mkdir(parents=True, exist_ok=True)
     (out / "month").mkdir(parents=True, exist_ok=True)
@@ -595,7 +797,26 @@ def build(
     for region in regions:
         for req in requests(region):
             kind = "day" if req["dataset"] == HOURLY else "month"
-            if not (out / kind / f"{req['id']}.parquet").exists():
+            path = out / kind / f"{req['id']}.parquet"
+            if precip_only:
+                if (
+                    kind == "month"
+                    and path.exists()
+                    and req["precip_parts"]
+                    and req["id"] not in _precip_fixed(out)
+                ):
+                    todo.append(
+                        (region, req | {"parts": req["precip_parts"]}, "precip")
+                    )
+            elif snow_only:
+                if kind == "day" and path.exists() and _lacks_snow(path):
+                    snow = [
+                        p | {"variable": ["snow_depth"]} for p in req["parts"]
+                    ]
+                    todo.append((region, req | {"parts": snow}, "snow"))
+            elif not path.exists():
+                if kind == "month":
+                    req = req | {"parts": req["parts"] + req["precip_parts"]}
                 todo.append((region, req, kind))
     logger.info(f"ctx era5: {len(regions)} regions, {len(todo)} requests to do")
     # monthly means first: few requests, and every diary gets at least
@@ -607,18 +828,23 @@ def build(
     def run(item):
         region, req, kind = item
         t0 = time.perf_counter()
+        prefix = {"snow": "snow_", "precip": "precip_"}.get(kind, "")
         with cf.ThreadPoolExecutor(len(req["parts"])) as parts:
             paths = list(
                 parts.map(
                     lambda k: _retrieve(
-                        req["dataset"],
-                        req["parts"][k],
-                        out / "downloads" / f"{req['id']}_{k}.nc",
+                        req["parts"][k].get("dataset", req["dataset"]),
+                        {
+                            a: v
+                            for a, v in req["parts"][k].items()
+                            if a != "dataset"
+                        },
+                        out / "downloads" / f"{req['id']}_{prefix}{k}.nc",
                     ),
                     range(len(req["parts"])),
                 )
             )
-        if kind == "day":
+        if kind in ("day", "snow"):
             y, m = map(int, req["month"].split("-"))
             wanted = (
                 dated.filter(
@@ -629,11 +855,41 @@ def build(
                 .select("location_key", "date")
                 .unique()
             )
+            if kind == "snow":
+                with EXTRACT_LOCK:
+                    snow = extract_snow(paths, locations, wanted)
+                target = out / "day" / f"{req['id']}.parquet"
+                table = fill_snow(pl.read_parquet(target), snow)
+                tmp = target.with_suffix(".part")
+                table.write_parquet(tmp)
+                tmp.replace(target)
+                for path in paths:
+                    path.unlink(missing_ok=True)
+                return req["id"], snow.height, time.perf_counter() - t0
             with EXTRACT_LOCK:
                 table = extract_hourly(paths, locations, wanted)
+        elif kind == "precip":
+            with EXTRACT_LOCK:
+                totals = extract_precip_totals(paths, locations, region.keys)
+            target = out / "month" / f"{req['id']}.parquet"
+            table = patch_precip(pl.read_parquet(target), totals)
+            tmp = target.with_suffix(".part")
+            table.write_parquet(tmp)
+            tmp.replace(target)
+            _mark_precip_fixed(out, req["id"])
+            for path in paths:
+                path.unlink(missing_ok=True)
+            return req["id"], totals.height, time.perf_counter() - t0
         else:
             with EXTRACT_LOCK:
                 table = extract_monthly(paths[0], locations, region.keys)
+                if len(paths) > 1:
+                    totals = extract_precip_totals(
+                        paths[1:], locations, region.keys
+                    )
+                    table = patch_precip(table, totals)
+            if len(paths) > 1:
+                _mark_precip_fixed(out, req["id"])
         table.write_parquet(out / kind / f"{req['id']}.parquet")
         for path in paths:
             path.unlink(missing_ok=True)
@@ -707,7 +963,9 @@ def to_attributes(
             pairs.filter(pl.col("date").is_not_null())
             .join(daily, on=["location_key", "date"], how="inner")
             .with_columns(
-                snow=pl.col("snow_depth_m") >= SNOW_M,
+                # NaN: the file had no snow depth (unknown, not snow;
+                # polars orders NaN above every number)
+                snow=pl.col("snow_depth_m").fill_nan(None) >= SNOW_M,
                 weather_time_res=pl.lit("day"),
             )
         )

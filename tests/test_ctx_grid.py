@@ -5,9 +5,20 @@ import numpy as np
 import polars as pl
 import pytest
 import shapely
+import xarray as xr
 from test_ctx_raster import write_bands, write_tif
 
-from foundata.ctx import access, econ, ghsl, grid, koppen, urban
+from foundata.ctx import (
+    access,
+    climate,
+    context,
+    econ,
+    ghsl,
+    grid,
+    koppen,
+    urban,
+)
+from foundata.ctx.era5 import apparent_temperature
 
 # a 1 degree world: 8 columns (lon 0-8) by 6 rows (lat 6-0)
 NY, NX = 6, 8
@@ -366,6 +377,8 @@ def test_export(built, tmp_path):
     assert "`pop_density`" in readme and "CC BY 4.0" in readme
     assert "OpenStreetMap contributors" in readme
     assert "- `pop_density_2020.tif`" in readme
+    assert (dest / "SCHEMA.md").exists() and (dest / "schema.json").exists()
+    assert "SCHEMA.md" in readme
     with pytest.raises(ValueError):
         grid.export(built, tmp_path / "x", epochs=[1990])
 
@@ -381,3 +394,60 @@ def test_export_country_tables(built, tmp_path):
     assert "## Country tables" in (dest / "README.md").read_text()
     bare = grid.export(built, tmp_path / "bare", country=False)
     assert not (bare / "country").exists()
+
+
+def _worldtensor(root):
+    """Synthetic WorldTensor annual files (south first, lon 0-360): the
+    western hemisphere 10 K warmer, the north wetter."""
+    lat = np.arange(-90, 90.01, 0.25)
+    lon = np.arange(0, 360, 0.25)
+    west = (lon >= 180)[None, :]
+    north = (lat > 0)[:, None]
+    values = {
+        "t2m_mean": np.where(west, 303.15, 293.15) + 0 * north,
+        "d2m_min": np.full((lat.size, lon.size), 283.15),
+        "d2m_std": np.full((lat.size, lon.size), 2.0),
+        "u10_mean": np.full((lat.size, lon.size), 3.0),
+        "v10_mean": np.full((lat.size, lon.size), 4.0),
+        "tp_sum": np.where(north, 0.036, 0.012) + 0 * west,
+    }
+    for var, a in values.items():
+        folder = root / climate.FOLDER / var
+        folder.mkdir(parents=True)
+        xr.Dataset(
+            {var: (("time", "lat", "lon"), a[None].astype(np.float32))},
+            coords={"time": [0], "lat": lat, "lon": lon},
+        ).to_netcdf(folder / "2025.nc")
+    return root
+
+
+def test_climate_defaults(built, tmp_path):
+    world = _worldtensor(tmp_path / "world")
+    assert climate.normal([0.0], [0.0], cache=built) is None
+    climate.build(built, world)
+    got = climate.normal([-60.0, 60.0], [10.0, -10.0], cache=built)
+    dew = 283.15 + 1.5 * 2.0 - 273.15
+    assert got["apparent_c"][0] == pytest.approx(
+        float(apparent_temperature(30.0, dew, 5.0)), abs=1e-4
+    )
+    assert got["apparent_c"][1] == pytest.approx(
+        float(apparent_temperature(20.0, dew, 5.0)), abs=1e-4
+    )
+    assert got["precip_mm"].tolist() == pytest.approx([3.0, 1.0])
+    # none given: the year's defaults, snow unknown
+    w = context.weather(-60.0, 10.0, cache=built)
+    assert w["dctx_weather_time_res"] == "year"
+    assert w["dctx_precip_mm"] == pytest.approx(3.0)
+    assert w["dctx_snow"] is None
+    # any given: a day, the rest defaulted
+    w = context.weather(-60.0, 10.0, precip_mm=12.0, cache=built)
+    assert w["dctx_weather_time_res"] == "day"
+    assert w["dctx_precip_mm"] == 12.0
+    assert w["dctx_apparent_c"] == pytest.approx(got["apparent_c"][0])
+    # the package carries it
+    dest = grid.export(built, tmp_path / "pkg", epochs=[2020])
+    assert (dest / "climate.tif").exists()
+    assert "`climate`" in (dest / "README.md").read_text()
+    assert climate.normal([-60.0], [10.0], cache=dest)["precip_mm"][0] == (
+        pytest.approx(3.0)
+    )

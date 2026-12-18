@@ -130,3 +130,59 @@ def test_join_home_scale():
     assert out["pid"].to_list() == [1, 2, 3]
     assert out["hh_scale_m"].to_list() == [3700.0, None, 50.0]
     assert out["hh_scale_m"].dtype == pl.Float32
+
+
+def test_write_binned_keeps_bins_in_the_bin_cache(tmp_path):
+    import json
+
+    import numpy as np
+    import polars as pl
+
+    from foundata import bins
+
+    rng = np.random.default_rng(1)
+    n = 900
+    attributes = pl.DataFrame(
+        {
+            "hid": np.arange(n, dtype=np.int32),
+            "pid": np.arange(n, dtype=np.int32),
+            "source": ["nts", "ltds", "vista"] * (n // 3),
+            "year": np.full(n, 2020, dtype=np.int32),
+            "age": rng.integers(0, 90, n).astype(np.int32),
+            "sex": ["male", "female", "unknown"] * (n // 3),
+        }
+    )
+    cache = tmp_path / "bin_cache"
+
+    def write(out, frame):
+        out.mkdir()
+        run.write_binned(
+            frame,
+            out,
+            csv=False,
+            world=None,
+            grid_cache=tmp_path,
+            grid_config=tmp_path,
+            saved_bins=out / "bins.json",
+            bin_cache=cache,
+        )
+        return json.loads((out / "bins.json").read_text())
+
+    first = write(tmp_path / "a", attributes)
+    (saved,) = cache.glob("*/bins.json")
+    assert json.loads(saved.read_text()) == first
+    assert json.loads((saved.parent / "key.json").read_text())["sources"] == [
+        "ltds",
+        "nts",
+        "vista",
+    ]
+    assert first["categories"]["sex"]["values"][:2] == ["male", "female"]
+    assert first["unbinned"]["year"]["data_range"] == [2020, 2020]
+    # another output, same configuration, older ages: the cached bins
+    older = attributes.with_columns(pl.col("age") + 20)
+    second = write(tmp_path / "b", older)
+    assert (
+        second["variables"]["age"]["edges"]
+        == first["variables"]["age"]["edges"]
+    )
+    assert second["version"] == bins.VERSION

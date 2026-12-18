@@ -522,6 +522,7 @@ def write_binned(
     saved_bins: Path,
     rebin: bool = False,
     ctx_cache: str | Path | None = None,
+    bin_cache: str | Path | None = None,
 ) -> pl.DataFrame:
     """Bin *attributes*' numeric columns (``foundata.bins``), fill nulls,
     and write ``binned_attributes`` (with the bins in its parquet
@@ -533,6 +534,10 @@ def write_binned(
     the first survey year to the last. Categorical ``lctx_`` columns with
     world shares (Köppen, SMOD) get coverage rows with the
     ``empty_category`` check.
+
+    With *bin_cache*, the bins are also kept there by run configuration
+    (``bins.cache_path``), and reused from there when *saved_bins* does
+    not exist (unless *rebin*).
     """
     cols = [
         c
@@ -569,6 +574,18 @@ def write_binned(
             ).items():
                 if col in cols:
                     world_samples[col] = sample
+    key = cached = None
+    if bin_cache is not None:
+        sources = (
+            attributes["source"].drop_nulls().unique().to_list()
+            if "source" in attributes.columns
+            else []
+        )
+        key = bins.cache_key(sources, cols, BIN_OVERRIDES)
+        cached = bins.cache_path(Path(bin_cache).expanduser(), key)
+        if not Path(saved_bins).exists() and cached.exists() and not rebin:
+            logger.info(f"bins: from the bin cache, {cached}")
+            saved_bins = cached
     binned, specs, coverage = bins.bin_attributes(
         attributes,
         cols,
@@ -590,7 +607,21 @@ def write_binned(
         )
         coverage = pl.concat([coverage, categories])
     binned = post_process.fill_nulls(binned)
-    bins.save(output / "bins.json", specs)
+    ids = ("hid", "pid", "hh_location")
+    categories = bins.categories(attributes, skip=(*specs, *ids))
+    unbinned = bins.unbinned_columns(
+        attributes,
+        [c for c in [*NOT_BINNED, *cols] if c not in specs and c not in ids],
+    )
+    bins.save(output / "bins.json", specs, categories, unbinned)
+    if cached is not None:
+        bins.save_cached(
+            cached,
+            key,
+            (output / "bins.json").read_text(),
+            metadata.relative(output),
+        )
+        logger.info(f"bins: saved to the bin cache, {cached.parent}")
     coverage.write_csv(output / "bin_coverage.csv")
     if csv:
         write_table(binned, output, "binned_attributes", csv)
@@ -599,7 +630,9 @@ def write_binned(
         table = table.replace_schema_metadata(
             {
                 **(table.schema.metadata or {}),
-                bins.METADATA_KEY: json.dumps(bins.to_json(specs)),
+                bins.METADATA_KEY: json.dumps(
+                    bins.to_json(specs, categories, unbinned), default=str
+                ),
             }
         )
         pq.write_table(table, output / "binned_attributes.parquet")
@@ -630,6 +663,7 @@ def runner(
     bins: str | Path | None = None,
     rebin: bool = False,
     ctx_cache: str | Path | None = None,
+    bin_cache: str | Path | None = None,
 ):
     """Load, process, combine and write the given sources, then report.
 
@@ -657,6 +691,8 @@ def runner(
     ``binned_attributes`` uses the bins in *bins* (default
     ``<output>/bins.json``) where that exists, warning where the current
     data would bin differently, unless *rebin*; see ``write_binned``.
+    With *bin_cache* (``bins.DEFAULT_CACHE`` from the command line) the
+    bins are also kept there by run configuration and reused from there.
 
     ``metadata.json`` records when the run happened, its command and
     options, each source's data directory and contribution, and the code
@@ -679,6 +715,7 @@ def runner(
         "bins": metadata.relative(bins),
         "rebin": rebin,
         "ctx_cache": metadata.relative(ctx_cache),
+        "bin_cache": metadata.relative(bin_cache),
     }
 
     sources = [s for s in SOURCES if s in source_dirs]
@@ -834,6 +871,7 @@ def runner(
         saved_bins=Path(bins).expanduser() if bins else output / "bins.json",
         rebin=rebin,
         ctx_cache=ctx_cache if world is not None else None,
+        bin_cache=bin_cache,
     )
     write_table(all_trips, output, "trips", csv)
 

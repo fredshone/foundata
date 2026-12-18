@@ -615,3 +615,37 @@ def test_runner_checks_worldtensor_before_loading(tmp_path, monkeypatch):
             world=tmp_path / "no_world",
         )
     assert not loaded
+
+
+# ---------------------------------------------------------------------------
+# the context package: lookups at new points, export
+# ---------------------------------------------------------------------------
+
+
+def test_point_values_take_the_nearest_cached_year(wt_cache):
+    world, cache = wt_cache
+    # cached: 2020 only; 2024 takes it, where values() would refuse
+    cols = worldtensor.point_values([5.0, 20.0], [5.0, 10.0], 2024, cache)
+    assert cols["wt_v"][0] == expected(5.0, 5.0)
+    assert np.isfinite(cols["wt_v"][1])  # a NaN cell falls back
+    worldtensor.preprocess(world, cache, years=[2022])
+    cols = worldtensor.point_values([5.0], [5.0], [2024], cache)
+    assert cols["wt_v"][0] == expected(5.0, 5.0) + 1e7
+    assert worldtensor.point_values([5.0], [5.0], [2020], cache.parent) is None
+
+
+def test_export_round_trip(wt_cache, tmp_path):
+    world, cache = wt_cache
+    worldtensor.preprocess(world, cache, years=[2019, 2022])
+    files = worldtensor.export(cache, tmp_path / "pkg", years=[2020, 2021])
+    # the weight layer stays behind; 2021 takes 2020 (the earlier on a tie)
+    assert files == ["worldtensor/v_2020.npz", "worldtensor/manifest.json"]
+    manifest = json.loads(
+        (tmp_path / "pkg" / "worldtensor" / "manifest.json").read_text()
+    )
+    assert manifest["v"]["available"] == [2020]
+    assert str(tmp_path) not in json.dumps(manifest)
+    got = worldtensor.point_values([5.0], [5.0], [2030], tmp_path / "pkg")
+    assert got["wt_v"][0] == expected(5.0, 5.0)
+    every = worldtensor.export(cache, tmp_path / "all")
+    assert len(every) == 4  # 2019, 2020, 2022 and the manifest

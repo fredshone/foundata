@@ -18,511 +18,875 @@ notes:
 attributes:
   hid:
     dtype: int32
+    context: [survey]
+    inference: none
+    at_inference: "An id, not a condition."
     default: False
     min: 0
     description: "Household ID. Unique within the dataset."
   pid:
     dtype: int32
+    context: [survey]
+    inference: none
+    at_inference: "An id, not a condition."
     default: False
     min: 0
     description: "Person ID. Unique within the dataset."
   age:
     dtype: int32
+    context: [survey]
+    inference: input
+    units: "years"
     default: True
     min: 0
     max: 120
     description: "Age in years."
   hh_size:
     dtype: int32
+    context: [survey]
+    inference: input
+    units: "persons"
     default: True
     min: 1
     max: 100
     description: "Number of persons in the household."
   hh_income:
     dtype: int32
+    context: [survey]
+    inference: input
+    units: "EUR/year"
     default: True
     min: 0
     description: "Annual household income in euros. Use utils.sample_*_to_euro() for currency conversion from coded ranges."
   sex:
     dtype: str
+    context: [survey]
+    inference: input
     default: True
     set: [male, female, other, unknown]
     description: "Respondent sex."
   dwelling:
     dtype: str
+    context: [survey]
+    inference: input
     default: True
     set: [house, flat, other, unknown]
     description: "Type of dwelling the household lives in."
   ownership:
     dtype: str
+    context: [survey]
+    inference: input
     default: True
     set: [owned, rented, other, unknown]
     description: "Housing tenure."
   vehicles:
     dtype: int32
+    context: [survey]
+    inference: input
+    units: "vehicles"
     default: True
     min: 0
     max: 100
     description: "Number of motorised vehicles available to the household."
   hh_adults:
     dtype: int32
+    context: [survey]
+    inference: input
+    units: "persons"
     default: True
     min: 0
     max: 100
     description: "Number of adults (18+, unless the source defines adults otherwise) in the household. From the source's own count where it has one, else counted from the household's members (see utils.household_composition()). Null when unknown."
   hh_children:
     dtype: int32
+    context: [survey]
+    inference: input
+    units: "persons"
     default: True
     min: 0
     max: 100
     description: "Number of children (under 18, unless the source defines adults otherwise) in the household. Null when unknown."
   veh_per_adult:
     dtype: str
+    context: [survey]
+    inference: input
     default: True
     set: ["0", "0-1", "1+", unknown]
     description: "Household vehicles per adult (vehicles / hh_adults): '0' for no vehicles, '0-1' for fewer vehicles than adults, '1+' for at least one per adult. Derived by utils.vehicles_per_adult()."
   disability:
     dtype: str
+    context: [survey]
+    inference: input
     default: True
     set: ["yes", "no", unknown]
     description: "Whether the person has a disability affecting travel."
   education:
     dtype: str
+    context: [survey]
+    inference: input
     default: True
     set: [some, none, school, high-school, degree, unknown, void]
     description: "Highest education level attained."
   can_wfh:
     dtype: str
+    context: [survey]
+    inference: input
     default: True
     set: ["yes", "no", unknown, void]
     description: "Whether the person can work from home."
   occupation:
     dtype: str
+    context: [survey]
+    inference: input
     default: True
     set: [clerical, manual, managerial, operator, professional, service, other, technical, unknown, void]
     description: "Occupation category."
   race:
     dtype: str
+    context: [survey]
+    inference: input
     default: True
     set: [white, black, asian, non-white, other, multiracial, unknown]
     description: "Self-reported racial identity."
   has_licence:
     dtype: str
+    context: [survey]
+    inference: input
     default: True
     set: ["yes", "no", unknown, void]
     description: "Whether the person holds a driving licence."
   relationship:
     dtype: str
+    context: [survey]
+    inference: input
     default: True
     set: [self, partner, child, parent, sibling, unrelated, relative, other, unknown]
     description: "Relationship to the household reference person."
   employment:
     dtype: str
+    context: [survey]
+    inference: input
     default: True
     set: [employed, unemployed, retired, student, unknown, void]
     description: "Employment status. 'void' for children too young for employment status to apply (see utils.correct_child_employment())."
   employed_type:
     dtype: str
+    context: [survey]
+    inference: input
     default: True
     set: [ft, pt, void, unknown]
     description: "Full-time/part-time split of employment. 'void' when the split doesn't apply (not employed, or employed without a known ft/pt breakdown). Derived by utils.split_employment_type()."
   country:
     dtype: str
+    context: [location]
+    inference: query
+    at_inference: "From the location: the world grid's country (grid/country.tif, ISO 3166 alpha-3), as the survey code training used where there is one (foundata.ctx.country.ISO3 maps the codes); a country no survey covers is new to the model."
     default: True
     description: "ISO country code (e.g. 'usa', 'gbr', 'aus'). Set programmatically per source."
   continent:
     dtype: str
+    context: [location]
+    inference: query
+    at_inference: "From the location's country."
     default: True
     set: [north_americas, south_americas, europe, africa, asia, oceania]
     description: "Continent of the survey country. Set programmatically per source."
   source:
     dtype: str
+    context: [survey]
+    inference: input
+    at_inference: "The survey a row comes from: not known for a new location; a model conditioned on it is given the survey to imitate."
     default: True
     description: "Survey source identifier (e.g. 'nhts', 'cmap'). Set programmatically per source."
   year:
     dtype: int
+    context: [year]
+    inference: query
+    at_inference: "From the query's date (or year)."
     default: True
     description: "Survey year. Set programmatically from the data or config."
   month:
     dtype: int
+    context: [month]
+    inference: query
+    at_inference: "From the query's date."
     default: True
     min: 1
     max: 12
     description: "Month of travel diary (1-12)."
   day:
     dtype: str
+    context: [date]
+    inference: query
+    at_inference: "The query date's day of the week."
     default: True
     set: [monday, tuesday, wednesday, thursday, friday, saturday, sunday, unknown]
     description: "Day of week for the travel diary."
   date:
     dtype: date
+    context: [date]
+    inference: query
+    at_inference: "The query's date."
     default: True
     description: "Calendar date of the travel diary day. Null where the source gives none (see the README's date coverage table). Where known, month and day are taken from it."
   hh_zone:
     dtype: str
+    context: [survey, location]
+    inference: input
+    at_inference: "Reported by the survey; for a new location, given or approximated by lctx_smod_l1."
     default: True
     set: [urban, suburban, rural, unknown]
     description: "Urban/rural classification of the household location."
   hh_location:
     dtype: int32
+    context: [survey, location]
+    inference: none
+    at_inference: "A key into locations.parquet; at inference the location is the query's."
     default: True
     min: 0
     description: "Row (location_id) of locations.parquet holding the household's home location. Households (and trip ends) in the same zone share a row; null where the source gives no home location."
   hh_scale_m:
     dtype: float32
+    context: [survey, location]
+    inference: input
+    units: "m"
+    at_inference: "How precisely the home is known; for a point, the smallest scale_m seen in training."
     default: True
     min: 0
     description: "How precisely the home location is known: scale_m of its row in locations.parquet (radius in metres of a circle with the zone's area, or a point's assumed uncertainty). Joined after combining sources; null without a home location."
   weight:
     dtype: float32
+    context: [survey]
+    inference: none
+    units: "weight"
+    at_inference: "The survey weight, not a condition."
     default: True
     min: 0
     description: "Survey expansion weight for the person/household."
   access_egress_distance:
     dtype: float32
+    context: [survey]
+    inference: input
+    units: "km"
     default: True
     min: 0
     description: "Expected distance (kms) of access egress for transit trips. Null for persons with no valid trips."
   max_temp_c:
     dtype: float
+    context: [survey, location, date]
+    inference: input
+    units: "C"
+    at_inference: "Weather reported by a few surveys; superseded by dctx_apparent_c."
     default: True
     description: "Daily maximum temperature (°C) for the travel day. Null if unavailable."
   rain:
     dtype: bool
+    context: [survey, location, date]
+    inference: input
+    at_inference: "Weather reported by a few surveys; superseded by dctx_precip_mm."
     default: True
     description: "Whether precipitation > 0 mm was recorded on the travel day. Null if unavailable."
   avg_speed:
     dtype: float32
+    context: [survey]
+    inference: input
+    units: "km/h"
     default: True
     min: 0
     description: "Average trip speed in km/h. Total distance / total duration across all valid trips. Null for persons with no valid trips."
   wt_gdp_per_capita:
     dtype: float32
+    context: [location, year]
+    inference: lookup
+    units: "USD/person (PPP, constant 2021)"
+    at_inference: "Look up WorldTensor (worldtensor/) at the location's 0.25 degree cell in the cached year nearest the year."
     default: True
-    description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): GDP per capita (USD PPP, constant 2021). Null without a home location. Superseded by lctx_gdp_pc; kept until retired (see docs/ctx.md)."
+    description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): GDP per capita (USD PPP, constant 2021). Null without a home location. Overlaps lctx_gdp_pc; both are kept (see docs/ctx.md)."
   wt_ghsl_built_volume:
     dtype: float32
+    context: [location, year]
+    inference: lookup
+    units: "m3"
+    at_inference: "Look up WorldTensor (worldtensor/) at the location's 0.25 degree cell in the cached year nearest the year."
     default: True
-    description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): Built-up volume (m³, GHSL). Null without a home location. Superseded by lctx_built_volume; kept until retired (see docs/ctx.md)."
+    description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): Built-up volume (m³, GHSL). Null without a home location. Overlaps lctx_built_volume; both are kept (see docs/ctx.md)."
   wt_gini:
     dtype: float32
+    context: [location, year]
+    inference: lookup
+    units: "index 0-1"
+    at_inference: "Look up WorldTensor (worldtensor/) at the location's 0.25 degree cell in the cached year nearest the year."
     default: True
-    description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): Gini coefficient of income. Null without a home location. Superseded by lctx_gini; kept until retired (see docs/ctx.md)."
+    description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): Gini coefficient of income. Null without a home location. Overlaps lctx_gini; both are kept (see docs/ctx.md)."
   wt_hdi:
     dtype: float32
+    context: [location, year]
+    inference: lookup
+    units: "index 0-1"
+    at_inference: "Look up WorldTensor (worldtensor/) at the location's 0.25 degree cell in the cached year nearest the year."
     default: True
     description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): Human Development Index. Null without a home location."
   wt_ntl_harmonized:
     dtype: float32
+    context: [location, year]
+    inference: lookup
+    units: "DN (0-63)"
+    at_inference: "Look up WorldTensor (worldtensor/) at the location's 0.25 degree cell in the cached year nearest the year."
     default: True
     description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): Harmonized night-time lights (DMSP/VIIRS). Null without a home location."
   wt_population_density:
     dtype: float32
+    context: [location, year]
+    inference: lookup
+    units: "persons/km2"
+    at_inference: "Look up WorldTensor (worldtensor/) at the location's 0.25 degree cell in the cached year nearest the year."
     default: True
-    description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): Population density (persons/km², GPWv4.11). Null without a home location. Superseded by lctx_pop_density; kept until retired (see docs/ctx.md)."
+    description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): Population density (persons/km², GPWv4.11). Null without a home location. Overlaps lctx_pop_density; both are kept (see docs/ctx.md)."
   wt_tp_sum:
     dtype: float32
+    context: [location, year]
+    inference: lookup
+    units: "m (sum of 12 monthly mean daily totals)"
+    at_inference: "Look up WorldTensor (worldtensor/) at the location's 0.25 degree cell in the cached year nearest the year."
     default: True
-    description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): ERA5 total precipitation, sum of the 12 monthly means of daily totals (m). Null without a home location. Superseded by dctx_precip_mm (ERA5-Land); kept until retired (see docs/ctx.md)."
+    description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): ERA5 total precipitation, sum of the 12 monthly means of daily totals (m). Null without a home location. Overlaps dctx_precip_mm (ERA5-Land); both are kept (see docs/ctx.md)."
   wt_t2m_mean:
     dtype: float32
+    context: [location, year]
+    inference: lookup
+    units: "K"
+    at_inference: "Look up WorldTensor (worldtensor/) at the location's 0.25 degree cell in the cached year nearest the year."
     default: True
-    description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): ERA5 mean 2 m air temperature (K). Null without a home location. Superseded by dctx_t2m_mean_c (ERA5-Land); kept until retired (see docs/ctx.md)."
+    description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): ERA5 mean 2 m air temperature (K). Null without a home location. Overlaps dctx_apparent_c (ERA5-Land); both are kept (see docs/ctx.md)."
   wt_skt_max:
     dtype: float32
+    context: [location, year]
+    inference: lookup
+    units: "K"
+    at_inference: "Look up WorldTensor (worldtensor/) at the location's 0.25 degree cell in the cached year nearest the year."
     default: True
     description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): ERA5 maximum skin temperature (K). Null without a home location."
   wt_elevation_mean:
     dtype: float32
+    context: [location]
+    inference: lookup
+    units: "m"
+    at_inference: "Look up WorldTensor (worldtensor/) at the location's 0.25 degree cell; the same in every year."
     default: True
     description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): Mean elevation (m, GMTED2010). Null without a home location."
   wt_travel_time_to_cities:
     dtype: float32
+    context: [location]
+    inference: lookup
+    units: "minutes"
+    at_inference: "Look up WorldTensor (worldtensor/) at the location's 0.25 degree cell; the same in every year."
     default: True
-    description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): Travel time to the nearest city (minutes, Weiss et al. 2018). Null without a home location. Superseded by lctx_tt_city_50k and lctx_tt_city_1m; kept until retired (see docs/ctx.md)."
+    description: "WorldTensor at the home location (averaged over the 0.25° cells it covers) in the year nearest the survey year (see docs/gridjoin.md): Travel time to the nearest city (minutes, Weiss et al. 2018). Null without a home location. Overlaps lctx_tt_city_50k and lctx_tt_city_1m; both are kept (see docs/ctx.md)."
   dctx_day_length_h:
     dtype: float32
+    context: [location, date]
+    inference: compute
+    units: "hours"
+    at_inference: "Compute from the location and date (foundata.ctx.day: solar geometry, the country's time zone and holidays)."
+    min: 0
+    max: 24
     default: True
     description: "Hours from sunrise to sunset at the home on the diary day, or the average over the diary month without a date (dctx_daylight_time_res). Null without a month or a home location. See foundata/ctx/day.py."
   dctx_dark_am_h:
     dtype: float32
+    context: [location, date]
+    inference: compute
+    units: "hours"
+    at_inference: "Compute from the location and date (foundata.ctx.day: solar geometry, the country's time zone and holidays)."
+    min: 0
+    max: 3
     default: True
     description: "Hours of darkness at the home between 06:00 and 09:00 local clock time on the diary day (or month average). Null without a month or a home location. See foundata/ctx/day.py."
   dctx_dark_pm_h:
     dtype: float32
+    context: [location, date]
+    inference: compute
+    units: "hours"
+    at_inference: "Compute from the location and date (foundata.ctx.day: solar geometry, the country's time zone and holidays)."
+    min: 0
+    max: 4
     default: True
     description: "Hours of darkness at the home between 16:00 and 20:00 local clock time on the diary day (or month average). Null without a month or a home location. See foundata/ctx/day.py."
   dctx_daylight_time_res:
     dtype: str
+    context: [date]
+    inference: compute
+    at_inference: "day when the date is given (month only in training rows without a date)."
     default: True
     set: [day, month]
     description: "Time key of the daylight columns: day (from date) or month (average over the month). Null: no daylight values. See foundata/ctx/day.py."
   dctx_solar_offset_h:
     dtype: float32
+    context: [location, date]
+    inference: compute
+    units: "hours"
+    at_inference: "Compute from the location and date (foundata.ctx.day: solar geometry, the country's time zone and holidays)."
+    min: -12
+    max: 14
     default: True
     description: "UTC offset in force at the home (DST included) minus longitude/15, in hours: how far clocks run ahead of local mean solar time. Null without a home location. See foundata/ctx/day.py."
   dctx_solar_offset_time_res:
     dtype: str
+    context: [date]
+    inference: compute
+    at_inference: "day when the date is given."
     default: True
     set: [day, month, year]
     description: "Time key of dctx_solar_offset_h: day (offset on the date), month (offset on most days of the month) or year (standard time). See foundata/ctx/day.py."
   dctx_public_holiday:
     dtype: bool
+    context: [location, date]
+    inference: compute
+    at_inference: "Compute from the location and date (foundata.ctx.day: solar geometry, the country's time zone and holidays)."
     default: True
     description: "Whether the diary date is a national public holiday (python-holidays). Null without a date. See foundata/ctx/day.py."
   dctx_bridge_day:
     dtype: bool
+    context: [location, date]
+    inference: compute
+    at_inference: "Compute from the location and date (foundata.ctx.day: solar geometry, the country's time zone and holidays)."
     default: True
     description: "Whether the diary date is a working weekday between a public holiday and a weekend day or another holiday. Null without a date. See foundata/ctx/day.py."
   lctx_pop_density:
     dtype: float32
+    context: [location, year]
+    inference: lookup
+    units: "people/km2"
+    at_inference: "Look up the world grid (grid/) at the nearest populated 30\" cell, interpolating the GHSL epochs either side of the year."
     default: True
     min: 0
     description: "Value at the household's 30\" world-grid cell (see docs/ctx.md): the home point's cell, or for a home known only as a zone a populated cell of the zone drawn by population; a 1-byte code's representative value (255 world population-weighted levels). GHSL R2023A population density (people/km²), interpolated between the 5-yearly epochs either side of the survey year. See foundata/ctx/grid.py."
   lctx_built_share:
     dtype: float32
+    context: [location, year]
+    inference: lookup
+    units: "m2 built / m2 land"
+    at_inference: "Look up the world grid (grid/) at the nearest populated 30\" cell, interpolating the GHSL epochs either side of the year."
     default: True
     min: 0
     description: "Value at the household's 30\" world-grid cell (see docs/ctx.md): the home point's cell, or for a home known only as a zone a populated cell of the zone drawn by population; a 1-byte code's representative value (255 world population-weighted levels). GHSL R2023A built-up surface per unit land area (0-1), interpolated between epochs. See foundata/ctx/grid.py."
   lctx_built_volume:
     dtype: float32
+    context: [location, year]
+    inference: lookup
+    units: "m3 / m2 land"
+    at_inference: "Look up the world grid (grid/) at the nearest populated 30\" cell, interpolating the GHSL epochs either side of the year."
     default: True
     min: 0
     description: "Value at the household's 30\" world-grid cell (see docs/ctx.md): the home point's cell, or for a home known only as a zone a populated cell of the zone drawn by population; a 1-byte code's representative value (255 world population-weighted levels). GHSL R2023A building volume per unit land area (m3/m2), interpolated between epochs. See foundata/ctx/grid.py."
   lctx_nonres_share:
     dtype: float32
+    context: [location, year]
+    inference: lookup
+    units: "share of built-up surface"
+    at_inference: "Look up the world grid (grid/) at the nearest populated 30\" cell, interpolating the GHSL epochs either side of the year."
     default: True
     min: 0
     max: 1
     description: "Value at the household's 30\" world-grid cell (see docs/ctx.md): the home point's cell, or for a home known only as a zone a populated cell of the zone drawn by population; a 1-byte code's representative value (255 world population-weighted levels). GHSL R2023A non-residential share of the cell's built-up surface, interpolated between epochs; null for a cell with none. See foundata/ctx/grid.py."
   lctx_smod:
     dtype: str
+    context: [location, year]
+    inference: lookup
+    at_inference: "Look up the world grid (grid/) at the nearest populated 30\" cell, in the GHSL epoch nearest the year."
     default: True
     set: [urban_centre, dense_urban_cluster, semi_dense_urban_cluster, suburban, rural_cluster, low_density_rural, very_low_density_rural, water]
     description: "GHSL Degree of Urbanisation (SMOD R2023A, level 2) class at the household's 30\" world-grid cell (see docs/ctx.md), from the epoch nearest the survey year. See foundata/ctx/grid.py."
   lctx_smod_l1:
     dtype: str
+    context: [location, year]
+    inference: lookup
+    at_inference: "Look up the world grid (grid/) at the nearest populated 30\" cell, in the GHSL epoch nearest the year."
     default: True
     set: [urban_centre, urban_cluster, rural]
     description: "GHSL Degree of Urbanisation level 1 class (urban_centre, urban_cluster, rural) at the household's 30\" world-grid cell (see docs/ctx.md), nearest epoch. See foundata/ctx/grid.py."
   lctx_tt_city_1m:
     dtype: float32
+    context: [location]
+    inference: lookup
+    units: "minutes"
+    at_inference: "Look up the world grid (grid/) at the nearest populated 30\" cell; the same in every year."
     default: True
     min: 0
     description: "Value at the household's 30\" world-grid cell (see docs/ctx.md): the home point's cell, or for a home known only as a zone a populated cell of the zone drawn by population; a 1-byte code's representative value (255 world population-weighted levels). Travel time (minutes) to a city of 1 million or more in 2015 (Nelson et al. 2019; sea cells near land take the nearest land value). See foundata/ctx/grid.py."
   lctx_tt_city_50k:
     dtype: float32
+    context: [location]
+    inference: lookup
+    units: "minutes"
+    at_inference: "Look up the world grid (grid/) at the nearest populated 30\" cell; the same in every year."
     default: True
     min: 0
     description: "Value at the household's 30\" world-grid cell (see docs/ctx.md): the home point's cell, or for a home known only as a zone a populated cell of the zone drawn by population; a 1-byte code's representative value (255 world population-weighted levels). Travel time (minutes) to a city of 50,000 or more in 2015 (Nelson et al. 2019). See foundata/ctx/grid.py."
   lctx_tt_town_5k:
     dtype: float32
+    context: [location]
+    inference: lookup
+    units: "minutes"
+    at_inference: "Look up the world grid (grid/) at the nearest populated 30\" cell; the same in every year."
     default: True
     min: 0
     description: "Value at the household's 30\" world-grid cell (see docs/ctx.md): the home point's cell, or for a home known only as a zone a populated cell of the zone drawn by population; a 1-byte code's representative value (255 world population-weighted levels). Travel time (minutes) to an urban area of 5,000 or more in 2015 (Nelson et al. 2019). See foundata/ctx/grid.py."
   lctx_poi_density:
     dtype: float32
+    context: [location]
+    inference: lookup
+    units: "places/km2"
+    at_inference: "Look up the world grid (grid/) at the nearest populated 30\" cell (one Overture release, the same in every year)."
     default: True
     min: 0
     description: "Overture places (confidence >= 0.5, open) per km2 within 1 km of the home's sample points, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
   lctx_poi_share_shopping:
     dtype: float32
+    context: [location]
+    inference: lookup
+    units: "share of places"
+    at_inference: "Look up the world grid (grid/) at the nearest populated 30\" cell (one Overture release, the same in every year)."
     default: True
     min: 0
     max: 1
     description: "Share of Overture places within 1 km in class shopping, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
   lctx_poi_share_food_drink:
     dtype: float32
+    context: [location]
+    inference: lookup
+    units: "share of places"
+    at_inference: "Look up the world grid (grid/) at the nearest populated 30\" cell (one Overture release, the same in every year)."
     default: True
     min: 0
     max: 1
     description: "Share of Overture places within 1 km in class food_drink, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
   lctx_poi_share_education:
     dtype: float32
+    context: [location]
+    inference: lookup
+    units: "share of places"
+    at_inference: "Look up the world grid (grid/) at the nearest populated 30\" cell (one Overture release, the same in every year)."
     default: True
     min: 0
     max: 1
     description: "Share of Overture places within 1 km in class education, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
   lctx_poi_share_health:
     dtype: float32
+    context: [location]
+    inference: lookup
+    units: "share of places"
+    at_inference: "Look up the world grid (grid/) at the nearest populated 30\" cell (one Overture release, the same in every year)."
     default: True
     min: 0
     max: 1
     description: "Share of Overture places within 1 km in class health, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
   lctx_poi_share_leisure:
     dtype: float32
+    context: [location]
+    inference: lookup
+    units: "share of places"
+    at_inference: "Look up the world grid (grid/) at the nearest populated 30\" cell (one Overture release, the same in every year)."
     default: True
     min: 0
     max: 1
     description: "Share of Overture places within 1 km in class leisure, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
   lctx_poi_share_services:
     dtype: float32
+    context: [location]
+    inference: lookup
+    units: "share of places"
+    at_inference: "Look up the world grid (grid/) at the nearest populated 30\" cell (one Overture release, the same in every year)."
     default: True
     min: 0
     max: 1
     description: "Share of Overture places within 1 km in class services, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
   lctx_poi_share_worship:
     dtype: float32
+    context: [location]
+    inference: lookup
+    units: "share of places"
+    at_inference: "Look up the world grid (grid/) at the nearest populated 30\" cell (one Overture release, the same in every year)."
     default: True
     min: 0
     max: 1
     description: "Share of Overture places within 1 km in class worship, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
   lctx_poi_share_transport:
     dtype: float32
+    context: [location]
+    inference: lookup
+    units: "share of places"
+    at_inference: "Look up the world grid (grid/) at the nearest populated 30\" cell (one Overture release, the same in every year)."
     default: True
     min: 0
     max: 1
     description: "Share of Overture places within 1 km in class transport, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
   lctx_poi_entropy:
     dtype: float32
+    context: [location]
+    inference: lookup
+    units: "entropy / log 8"
+    at_inference: "Look up the world grid (grid/) at the nearest populated 30\" cell (one Overture release, the same in every year)."
     default: True
     min: 0
     max: 1
     description: "Mix of Overture places within 1 km: Shannon entropy over 8 classes / log 8 (0 one class, 1 even mix). Null with no places, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
   lctx_dist_school_m:
     dtype: float32
+    context: [location]
+    inference: lookup
+    units: "m"
+    at_inference: "Look up the world grid (grid/) at the nearest populated 30\" cell (one Overture release, the same in every year)."
     default: True
     min: 0
     max: 5000
     description: "Distance (m) to the nearest school in Overture places, capped at 5000, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
   lctx_dist_food_shop_m:
     dtype: float32
+    context: [location]
+    inference: lookup
+    units: "m"
+    at_inference: "Look up the world grid (grid/) at the nearest populated 30\" cell (one Overture release, the same in every year)."
     default: True
     min: 0
     max: 5000
     description: "Distance (m) to the nearest food shop in Overture places, capped at 5000, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
   lctx_dist_clinic_m:
     dtype: float32
+    context: [location]
+    inference: lookup
+    units: "m"
+    at_inference: "Look up the world grid (grid/) at the nearest populated 30\" cell (one Overture release, the same in every year)."
     default: True
     min: 0
     max: 5000
     description: "Distance (m) to the nearest clinic or hospital in Overture places, capped at 5000, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
   lctx_intersection_density:
     dtype: float32
+    context: [location]
+    inference: lookup
+    units: "per km2"
+    at_inference: "Look up the world grid (grid/) at the nearest populated 30\" cell (one Overture release, the same in every year)."
     default: True
     min: 0
     description: "Street intersections (3+ street ends, Overture transportation) per km2 within 1 km, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
   lctx_dead_end_share:
     dtype: float32
+    context: [location]
+    inference: lookup
+    units: "share"
+    at_inference: "Look up the world grid (grid/) at the nearest populated 30\" cell (one Overture release, the same in every year)."
     default: True
     min: 0
     max: 1
     description: "Dead ends / (dead ends + intersections) within 1 km, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
   lctx_street_km_major:
     dtype: float32
+    context: [location]
+    inference: lookup
+    units: "km/km2"
+    at_inference: "Look up the world grid (grid/) at the nearest populated 30\" cell (one Overture release, the same in every year)."
     default: True
     min: 0
     description: "Km of major streets per km2 within 1 km (Overture transportation), averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
   lctx_street_km_minor:
     dtype: float32
+    context: [location]
+    inference: lookup
+    units: "km/km2"
+    at_inference: "Look up the world grid (grid/) at the nearest populated 30\" cell (one Overture release, the same in every year)."
     default: True
     min: 0
     description: "Km of minor streets per km2 within 1 km (Overture transportation), averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
   lctx_street_km_local:
     dtype: float32
+    context: [location]
+    inference: lookup
+    units: "km/km2"
+    at_inference: "Look up the world grid (grid/) at the nearest populated 30\" cell (one Overture release, the same in every year)."
     default: True
     min: 0
     description: "Km of local streets per km2 within 1 km (Overture transportation), averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
   lctx_street_km_path:
     dtype: float32
+    context: [location]
+    inference: lookup
+    units: "km/km2"
+    at_inference: "Look up the world grid (grid/) at the nearest populated 30\" cell (one Overture release, the same in every year)."
     default: True
     min: 0
     description: "Km of path streets per km2 within 1 km (Overture transportation), averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
   lctx_dist_major_road_m:
     dtype: float32
+    context: [location]
+    inference: lookup
+    units: "m"
+    at_inference: "Look up the world grid (grid/) at the nearest populated 30\" cell (one Overture release, the same in every year)."
     default: True
     min: 0
     max: 5000
     description: "Distance (m) to the nearest motorway, trunk or primary road vertex, capped at 5000, averaged over the zone's population-weighted sample points. Release 2026-11-18.0. See foundata/ctx/overture.py."
   lctx_gdp_pc:
     dtype: float32
+    context: [location, year]
+    inference: lookup
+    units: "PPP 2017 int. $/person"
+    at_inference: "Look up the cell's admin 2 region (grid/econ_gdp_pc.tif) in grid/econ.parquet for the year (nearest year outside 1990-2024)."
     default: True
     min: 0
     description: "GDP per capita, PPP (2017 international $), admin 2, at the household's world-grid cell (the 5' cell holding it; Kummu et al. 2025), in the survey year (nearest year outside 1990-2024). See foundata/ctx/grid.py."
   lctx_gini:
     dtype: float32
+    context: [location, year]
+    inference: lookup
+    units: "index 0-1"
+    at_inference: "Look up the cell's admin 1 region (grid/econ_gini.tif) in grid/econ.parquet for the year (nearest year outside 1990-2023)."
     default: True
     min: 0
     max: 1
     description: "Gini of disposable income (SWIID-based), admin 1, at the household's world-grid cell (Chrisendo et al. 2025), in the survey year (nearest year outside 1990-2023). See foundata/ctx/grid.py."
   lctx_koppen:
     dtype: str
+    context: [location]
+    inference: lookup
+    at_inference: "Look up the world grid (grid/) at the nearest populated 30\" cell; the same in every year."
     default: True
     set: [Af, Am, Aw, BW, BS, Cs, Cw, Cf, Ds, Dw, Df, E]
     description: "Köppen-Geiger climate class (Beck et al. 2023, 1991-2020) at the household's 30\" world-grid cell (see docs/ctx.md): the population-weighted mode of its 2.5' cell, third letter dropped (E: polar). See foundata/ctx/grid.py."
   lctx_koppen_main:
     dtype: str
+    context: [location]
+    inference: lookup
+    at_inference: "Look up the world grid (grid/) at the nearest populated 30\" cell; the same in every year."
     default: True
     set: [A, B, C, D, E]
     description: "Köppen-Geiger main group (A tropical, B arid, C temperate, D cold, E polar) at the household's 30\" world-grid cell (see docs/ctx.md). See foundata/ctx/grid.py."
   lctx_fuel_affordability:
     dtype: float32
+    context: [location, year, month]
+    inference: lookup
+    units: "share of monthly GDP per capita (40 l petrol)"
+    at_inference: "Look up the location's country (grid/country.tif) in the country tables (country/): the month's price if there is one, else the year's (nearest year with data)."
     default: True
     min: 0
     description: "40 litres of petrol as a share of monthly GDP per capita in the diary's country (World Bank fuel prices and GDP), for the diary month, else the survey year. Null before 2014 (no public prices). See foundata/ctx/country.py."
   lctx_petrol_price_ppp:
     dtype: float32
+    context: [location, year, month]
+    inference: lookup
+    units: "int. $/litre"
+    at_inference: "Look up the location's country (grid/country.tif) in the country tables (country/): the month's price if there is one, else the year's (nearest year with data)."
     default: True
     min: 0
     description: "Retail petrol price, international $ per litre (regular grade where reported, else RON 95), diary month else survey year. See foundata/ctx/country.py."
   lctx_diesel_price_ppp:
     dtype: float32
+    context: [location, year, month]
+    inference: lookup
+    units: "int. $/litre"
+    at_inference: "Look up the location's country (grid/country.tif) in the country tables (country/): the month's price if there is one, else the year's (nearest year with data)."
     default: True
     min: 0
     description: "Retail diesel price, international $ per litre, diary month else survey year. See foundata/ctx/country.py."
   lctx_vehicles_per_1000:
     dtype: float32
+    context: [location]
+    inference: lookup
+    units: "vehicles/1000 people"
+    at_inference: "Look up the location's country (grid/country.tif) in the country tables (country/); one report year (about 2016)."
     default: True
     min: 0
     description: "Registered vehicles per 1,000 people in the country (WHO, report year about 2016; licence CC BY-NC-SA 3.0 IGO). See foundata/ctx/country.py."
   lctx_female_lfp:
     dtype: float32
+    context: [location, year]
+    inference: lookup
+    units: "% of women 15+"
+    at_inference: "Look up the location's country (grid/country.tif) in the country tables (country/) for the year (the nearest year with data)."
     default: True
     min: 0
     max: 100
     description: "Female labour-force participation rate in the country, % of women 15+ (ILO modelled estimate via the World Bank), survey year. See foundata/ctx/country.py."
   lctx_weekly_hours:
     dtype: float32
+    context: [location, year]
+    inference: lookup
+    units: "hours/week"
+    at_inference: "Look up the location's country (grid/country.tif) in the country tables (country/) for the year (the nearest year with data)."
     default: True
     min: 0
     description: "Mean weekly hours actually worked per employed person in the country (ILO modelled estimate), survey year. See foundata/ctx/country.py."
   lctx_informality:
     dtype: float32
+    context: [location, year]
+    inference: lookup
+    units: "% of employment"
+    at_inference: "Look up the location's country (grid/country.tif) in the country tables (country/) for the year (the nearest year with data)."
     default: True
     min: 0
     max: 100
     description: "Informal employment, % of total employment in the country (ILOSTAT harmonised series), nearest year within 5. See foundata/ctx/country.py."
   lctx_fuel_time_res:
     dtype: str
+    context: [location, year, month]
+    inference: lookup
+    at_inference: "month if the country has a price for the month, else year."
     default: True
     set: [month, year]
     description: "Time key of the fuel price columns: the diary month, or the survey year's mean. See foundata/ctx/country.py."
   lctx_fuel_imputed:
     dtype: bool
+    context: [location, year]
+    inference: lookup
+    at_inference: "Look up the location's country (grid/country.tif) in the country tables (country/) for the year (the nearest year with data)."
     default: True
     description: "The fuel prices come from the nearest year with data, not the survey year. See foundata/ctx/country.py."
   lctx_labour_imputed:
     dtype: bool
+    context: [location, year]
+    inference: lookup
+    at_inference: "Look up the location's country (grid/country.tif) in the country tables (country/) for the year (the nearest year with data)."
     default: True
     description: "The female labour-force participation or weekly hours come from the nearest year with data, not the survey year. See foundata/ctx/country.py."
   lctx_informality_imputed:
     dtype: bool
+    context: [location, year]
+    inference: lookup
+    at_inference: "Look up the location's country (grid/country.tif) in the country tables (country/) for the year (the nearest year with data)."
     default: True
     description: "The informality come from the nearest year with data, not the survey year. See foundata/ctx/country.py."
   dctx_apparent_c:
     dtype: float32
+    context: [location, date]
+    inference: input_or_default
+    units: "C"
+    at_inference: "Given by the user for the day; if not, the climate default at the location (grid/climate.tif, WorldTensor 2025 annual ERA5), standing for a typical day of the year."
+    min: -70
+    max: 60
     default: True
     description: "ERA5-Land: Mean apparent temperature (°C, Steadman/BoM: temperature, humidity and wind) over the diary day, else the month's or year's. See foundata/ctx/era5.py."
   dctx_precip_mm:
     dtype: float32
+    context: [location, date]
+    inference: input_or_default
+    units: "mm/day"
+    at_inference: "Given by the user for the day; if not, the climate default at the location (grid/climate.tif, WorldTensor 2025 annual ERA5), standing for a typical day of the year."
+    min: 0
+    max: 2000
     default: True
     description: "ERA5-Land: Precipitation (mm) over the local diary day; for a month or year, its mean daily total. See foundata/ctx/era5.py."
   dctx_snow:
     dtype: bool
+    context: [location, date]
+    inference: input_or_default
+    at_inference: "Given by the user for the day (at least 1 cm of snow on the ground); if not, null (unknown): the climate default has no snow."
     default: True
     description: "ERA5-Land: at least 1 cm of snow on the ground (mean depth over the local diary day). Null without a date (ERA5-Land monthly means have no snow depth). See foundata/ctx/era5.py."
   dctx_weather_time_res:
     dtype: str
+    context: [date]
+    inference: input_or_default
+    at_inference: "day when the user gives any weather value; year when all come from the climate default (as training rows with only yearly weather)."
     default: True
     set: [day, month, year]
     description: "Time key of the ERA5-Land columns: day (date), month or year. Null without cached weather. See foundata/ctx/era5.py."

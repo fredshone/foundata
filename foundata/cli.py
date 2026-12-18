@@ -20,6 +20,7 @@ from foundata import (
     post_process,
     verify,
 )
+from foundata import bins as bins_mod
 from foundata import filter as flt
 from foundata import sample as sampling
 from foundata.run import (
@@ -264,6 +265,18 @@ BinsOpt = Annotated[
         show_default=False,
     ),
 ]
+BinCacheOpt = Annotated[
+    Optional[Path],
+    typer.Option(
+        "--bin-cache",
+        help=(
+            "Bin cache: the bins are kept there by run configuration "
+            "(sources, binned columns, settings) and reused from there "
+            "when the output has no bins.json."
+        ),
+        file_okay=False,
+    ),
+]
 RebinOpt = Annotated[
     bool,
     typer.Option(
@@ -303,6 +316,7 @@ def run(
     grid_config: GridConfigOpt = gridjoin.worldtensor.CONFIG,
     bins: BinsOpt = None,
     rebin: RebinOpt = False,
+    bin_cache: BinCacheOpt = bins_mod.DEFAULT_CACHE,
 ):
     """Run the pipeline for a single source, e.g. `foundata run ltds ~/Data/foundata/LTDS`."""
     output = output or Path("output") / source.value
@@ -318,6 +332,7 @@ def run(
         grid_config=grid_config,
         bins=bins,
         rebin=rebin,
+        bin_cache=bin_cache,
     )
 
 
@@ -377,6 +392,7 @@ def batch(
     grid_config: GridConfigOpt = gridjoin.worldtensor.CONFIG,
     bins: BinsOpt = None,
     rebin: RebinOpt = False,
+    bin_cache: BinCacheOpt = bins_mod.DEFAULT_CACHE,
 ):
     """Run the pipeline end-to-end over many sources and combine them."""
     select, omit = _split_commas(select), _split_commas(omit)
@@ -412,6 +428,7 @@ def batch(
         grid_config=grid_config,
         bins=bins,
         rebin=rebin,
+        bin_cache=bin_cache,
     )
 
 
@@ -509,19 +526,106 @@ def ctx_export(
             help="Include the country indicator tables (country/).",
         ),
     ] = True,
+    worldtensor: Annotated[
+        bool,
+        typer.Option(
+            "--worldtensor/--no-worldtensor",
+            help="Include the WorldTensor layers (worldtensor/, wt_ columns).",
+        ),
+    ] = True,
     cache: Annotated[
         Path, typer.Option("--cache", help="Cache directory (grid/ inside).")
     ] = ctx.DEFAULT_CACHE,
 ):
-    """Copy the world grid as a self-contained package: the layers (only
-    some epochs if asked, for example -e 2025,2030 for current and future
-    schedules), the country tables and a README with sources and
+    """Copy the context package: the world grid's layers (only some
+    epochs if asked, for example -e 2025,2030 for current and future
+    schedules), the country tables, the WorldTensor layers for the years
+    the epochs span, the context schema and a README with sources and
     licences. Lookups then read it with --cache DEST."""
     names = _split_commas(epochs) if epochs else []
     eps = None if not names or names == ["all"] else [int(e) for e in names]
     ctx.grid.export(
-        Path(cache).expanduser(), Path(dest).expanduser(), eps, country=country
+        Path(cache).expanduser(),
+        Path(dest).expanduser(),
+        eps,
+        country=country,
+        worldtensor=worldtensor,
     )
+
+
+@ctx_app.command("climate")
+def ctx_climate(
+    world: Annotated[
+        Path, typer.Option("--world", help="WorldTensor data root.")
+    ] = _DEFAULT_WORLD,
+    year: Annotated[
+        int, typer.Option("--year", help="WorldTensor year to use.")
+    ] = ctx.climate.YEAR,
+    cache: Annotated[
+        Path, typer.Option("--cache", help="Cache directory (grid/ inside).")
+    ] = ctx.DEFAULT_CACHE,
+):
+    """Add the default weather to the world grid: the year's typical
+    apparent temperature and precipitation at 0.25 degrees, from the
+    WorldTensor ERA5 files on disk. Lookups use it for weather not given.
+    Run after foundata ctx grid (which rewrites the grid's metadata)."""
+    ctx.climate.build(
+        Path(cache).expanduser(), Path(world).expanduser(), year=year
+    )
+
+
+@ctx_app.command("worldtensor")
+def ctx_worldtensor(
+    world: Annotated[
+        Path, typer.Option("--world", help="WorldTensor data root.")
+    ] = _DEFAULT_WORLD,
+    first: Annotated[
+        int, typer.Option("--first", help="First year to cache.")
+    ] = 2000,
+    last: Annotated[
+        int, typer.Option("--last", help="Last year to cache.")
+    ] = 2025,
+    grid_config: GridConfigOpt = gridjoin.worldtensor.CONFIG,
+    cache: Annotated[
+        Path,
+        typer.Option("--cache", help="Cache directory (worldtensor/ inside)."),
+    ] = ctx.DEFAULT_CACHE,
+):
+    """Cache the WorldTensor layers (wt_ columns) for every year from
+    --first to --last (each taking the nearest year on disk), so lookups
+    and the context package have them for any year. Training runs add
+    any year they need to the same cache."""
+    gridjoin.worldtensor.preprocess(
+        Path(world).expanduser(),
+        Path(cache).expanduser(),
+        years=list(range(first, last + 1)),
+        config=gridjoin.worldtensor.load_config(Path(grid_config).expanduser()),
+    )
+
+
+@ctx_app.command("schema")
+def ctx_schema(
+    out: Annotated[
+        Optional[Path],
+        typer.Option(
+            "--out",
+            help=(
+                "Folder to write schema.json and SCHEMA.md to (default: "
+                "rewrite docs/context_schema.md)."
+            ),
+            file_okay=False,
+        ),
+    ] = None,
+):
+    """Write the context schema: per attribute column, the context it
+    depends on (survey, location, year, month, date), units, feasible
+    range and how inference gets it. From configs/core/template.yaml."""
+    if out is None:
+        ctx.schema.DOC.write_text(ctx.schema.markdown())
+        typer.echo(f"wrote {ctx.schema.DOC}")
+    else:
+        for f in ctx.schema.write(Path(out).expanduser()):
+            typer.echo(f"wrote {Path(out) / f}")
 
 
 @ctx_app.command("lookup")
@@ -548,12 +652,18 @@ def ctx_lookup(
     ] = ctx.DEFAULT_CACHE,
 ):
     """Print the conditional variables at a coordinate: the lctx_ values
-    from the world grid (the nearest populated 30\" cell's), and for a
-    date the dctx_ calendar and solar values, with the weather as given."""
+    from the world grid (the nearest populated 30\" cell's), for a date
+    the dctx_ calendar and solar values, and the weather as given (the
+    rest from the climate defaults)."""
     cache = Path(cache).expanduser()
     if len(date) == 4:
         out = ctx.grid.lookup([lon], [lat], int(date), cache=cache).row(
             0, named=True
+        )
+        out |= ctx.context.countries(out["iso3"], int(date), cache=cache)
+        out |= ctx.context.worldtensor(lon, lat, int(date), cache=cache)
+        out |= ctx.context.weather(
+            lon, lat, apparent_c, precip_mm, snow, cache=cache
         )
     else:
         out = ctx.context.at(
@@ -603,6 +713,27 @@ def ctx_build(
             ),
         ),
     ] = False,
+    era5_snow: Annotated[
+        bool,
+        typer.Option(
+            "--era5-snow",
+            help=(
+                "Re-request ERA5-Land snow depth alone for the daily files "
+                "that lack it (CDS sometimes drops it), and fill it in."
+            ),
+        ),
+    ] = False,
+    era5_precip: Annotated[
+        bool,
+        typer.Option(
+            "--era5-precip",
+            help=(
+                "Patch monthly ERA5-Land precipitation from 2022 with daily "
+                "totals from the hourly product (CDS's recent monthly means "
+                "are wrong for some months)."
+            ),
+        ),
+    ] = False,
     overture: Annotated[
         bool,
         typer.Option(
@@ -648,13 +779,27 @@ def ctx_build(
             limit=limit,
             keep_downloads=keep_downloads,
         )
-    if era5:
+    if era5 or era5_snow or era5_precip:
         attrs = read_table(
             locations.parent,
             "attributes",
             columns=["source", "hh_location", "year", "month", "date"],
         )
-        ctx.era5.build(attrs, locs, cache, workers=workers, limit=limit)
+        if era5:
+            ctx.era5.build(attrs, locs, cache, workers=workers, limit=limit)
+        if era5_snow:
+            ctx.era5.build(
+                attrs, locs, cache, workers=workers, limit=limit, snow_only=True
+            )
+        if era5_precip:
+            ctx.era5.build(
+                attrs,
+                locs,
+                cache,
+                workers=workers,
+                limit=limit,
+                precip_only=True,
+            )
 
 
 @app.command("location-summary")

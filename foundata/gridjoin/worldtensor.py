@@ -27,6 +27,12 @@ none left a zone takes the nearest non-NaN cell whose centre is within
 ``gdp_per_capita``'s is eroded at coasts (Nice's nearest valid cell is
 35 km away, Montevideo's 43 km), hence a default of 50 km, about two
 cells.
+
+**Context package.** The cache is the ctx cache's ``worldtensor/``
+(``foundata ctx worldtensor`` fills every year 2000-2025), so the layers
+sit with the world grid: ``point_values`` reads them at any coordinate
+and year (generation), and ``export`` copies them (compressed) into the
+context package.
 """
 
 import functools
@@ -449,7 +455,117 @@ def _years_used(entry: dict, years: dict) -> dict:
 
 
 def _load(out: Path, manifest: dict, var: str, key: str) -> np.ndarray:
-    return np.load(out / manifest[var]["layers"][key]["file"]).ravel()
+    path = out / manifest[var]["layers"][key]["file"]
+    if path.suffix == ".npz":  # an exported layer
+        with np.load(path) as z:
+            return z["layer"].ravel()
+    return np.load(path).ravel()
+
+
+def cached_key(entry: dict, year: int) -> str:
+    """The layer key of a variable's cached layer nearest *year*."""
+    if entry["static"]:
+        return STATIC
+    years = [int(k) for k in entry["layers"]]
+    return str(nearest_year(years, int(year)))
+
+
+def point_values(
+    lon,
+    lat,
+    year,
+    cache: Path,
+    config: Config | None = None,
+    max_fallback_km: float = DEFAULT_MAX_FALLBACK_KM,
+) -> dict[str, np.ndarray] | None:
+    """Each variable's value at each point (*lon*, *lat*) in *year*: its
+    0.25 degree cell in the cached year nearest (NaN cells take the
+    nearest non-NaN cell within *max_fallback_km*, as the training join
+    does), for lookups at new locations. ``wt_<var>`` columns (float32,
+    NaN where none); None if *cache* has no ``worldtensor/``."""
+    out = Path(cache) / "worldtensor"
+    if not (out / "manifest.json").exists():
+        return None
+    manifest = json.loads((out / "manifest.json").read_text())
+    config = config or default_config()
+    lon = np.atleast_1d(np.asarray(lon, float))
+    lat = np.atleast_1d(np.asarray(lat, float))
+    year = np.broadcast_to(np.atleast_1d(np.asarray(year, float)), lon.shape)
+    g = WORLDTENSOR
+    ok = np.isfinite(lon) & np.isfinite(lat) & np.isfinite(year)
+    cell = np.full(lon.size, -1, np.int64)
+    cell[ok] = g.cell(lon[ok], lat[ok])
+    columns = {}
+    for var in config.sources:
+        vals = np.full(lon.size, np.nan, np.float32)
+        entry = manifest.get(var)
+        if entry is None or not entry.get("layers"):
+            columns[PREFIX + var] = vals
+            continue
+        keys = np.array(
+            [cached_key(entry, y) if o else "" for y, o in zip(year, ok)]
+        )
+        for key in sorted(set(keys[ok])):
+            layer = _load(out, manifest, var, key)
+            sel = np.flatnonzero(keys == key)
+            vals[sel] = layer[cell[sel]]
+            holes = sel[np.isnan(vals[sel])]
+            if holes.size:
+                near, _ = g.nearest_valid(
+                    lon[holes], lat[holes], ~np.isnan(layer), max_fallback_km
+                )
+                found = near >= 0
+                vals[holes[found]] = layer[near[found]]
+        columns[PREFIX + var] = vals
+    return columns
+
+
+def export(
+    cache: Path,
+    dest: Path,
+    years: list[int] | None = None,
+    config: Config | None = None,
+) -> list[str]:
+    """Copy the cached layers of *config*'s variables (not the weight
+    layers) for *years* (each taking its nearest cached year; None: every
+    cached year) to ``dest/worldtensor/`` as compressed ``.npz``, with a
+    manifest listing only what was copied (``point_values`` reads it).
+    Returns the files written, relative to *dest*."""
+    src = Path(cache) / "worldtensor"
+    manifest = json.loads((src / "manifest.json").read_text())
+    config = config or default_config()
+    out = Path(dest) / "worldtensor"
+    out.mkdir(parents=True, exist_ok=True)
+    files, new = [], {}
+    for var, rel in config.sources.items():
+        entry = manifest[var]
+        if entry["static"]:
+            keys = [STATIC]
+        elif years is None:
+            keys = sorted(entry["layers"])
+        else:
+            keys = sorted({cached_key(entry, y) for y in years})
+        layers = {}
+        for key in keys:
+            name = f"{var}.npz" if key == STATIC else f"{var}_{key}.npz"
+            layer = _load(src, manifest, var, key).reshape(
+                WORLDTENSOR.nlat, WORLDTENSOR.nlon
+            )
+            np.savez_compressed(out / name, layer=layer)
+            layers[key] = {"file": name}
+            files.append(f"worldtensor/{name}")
+        new[var] = {
+            "source": f"WorldTensor {rel}",
+            "available": [] if entry["static"] else [int(k) for k in keys],
+            "static": entry["static"],
+            "year": entry.get("year"),
+            "units": entry.get("units"),
+            "long_name": entry.get("long_name"),
+            "layers": layers,
+        }
+    _write_manifest(out / "manifest.json", new)
+    files.append("worldtensor/manifest.json")
+    return files
 
 
 def _weighted_mean(

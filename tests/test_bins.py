@@ -207,3 +207,76 @@ def test_outside_range():
     spec = {"data_range": [0.0, 10.0]}
     df = pl.DataFrame({"x": [-1.0, 5.0, 11.0, 12.0]})
     assert bins.outside_range(df, {"x": spec}) == {"x": (0.25, 0.5)}
+
+
+def test_feasible_range_extends_the_end_bins():
+    # weather has no world sample: its end bins reach the schema's range
+    rng = np.random.default_rng(0)
+    df = pl.DataFrame(
+        {
+            "dctx_apparent_c": rng.uniform(0, 25, 600),
+            "source": ["a", "b", "c"] * 200,
+            "hid": range(600),
+        }
+    )
+    _, specs, _ = bins.bin_attributes(df, ["dctx_apparent_c"])
+    s = specs["dctx_apparent_c"]
+    assert s["units"] == "C"
+    assert s["range"] == [-70.0, 60.0]
+    assert s["labels"][0].startswith("-70-")
+    assert s["labels"][-1].endswith("-60")
+    first, last = s["bins"][0], s["bins"][-1]
+    assert first["lower"] == "-inf" and first["range"][0] == -70.0
+    assert last["upper"] == "inf" and last["range"][1] == 60.0
+    # inner bins: their own edges
+    assert s["bins"][1]["range"] == [s["edges"][0], s["edges"][1]]
+
+
+def test_version_1_bins_still_load_and_get_ranges(tmp_path):
+    df = _frame()
+    _, specs, _ = bins.bin_attributes(df, ["x"])
+    old = {
+        "x": {
+            k: v for k, v in specs["x"].items() if k not in ("units", "range")
+        }
+    }
+    path = tmp_path / "bins.json"
+    path.write_text(json.dumps({"version": 1, "variables": old}))
+    _, used, _ = bins.bin_attributes(df, ["x"], saved=path)
+    assert used["x"]["range"] == specs["x"]["range"]
+    assert used["x"]["bins"][0]["range"][0] == specs["x"]["range"][0]
+
+
+def test_categories_and_unbinned():
+    df = pl.DataFrame(
+        {
+            "sex": ["male", "other_value", None],
+            "dctx_snow": [True, False, None],
+            "year": [2019, 2021, 2020],
+            "hid": [1, 2, 3],
+        }
+    )
+    cats = bins.categories(df, skip=("hid",))
+    assert cats["sex"]["values"][:4] == ["male", "female", "other", "unknown"]
+    assert cats["sex"]["values"][-1] == "other_value"
+    assert cats["dctx_snow"]["values"] == [False, True]
+    assert "year" not in cats
+    un = bins.unbinned_columns(df, ["year", "sex"])
+    assert un == {
+        "year": {
+            "units": None,
+            "data_range": [2019, 2021],
+            "feasible": [None, None],
+        }
+    }
+
+
+def test_cache_path_by_configuration(tmp_path):
+    a = bins.cache_key(["nts", "ltds"], ["age"], {"age": 10})
+    b = bins.cache_key(["ltds", "nts"], ["age"], {"age": 10})
+    c = bins.cache_key(["ltds", "nts"], ["age"], {"age": 5})
+    assert bins.cache_path(tmp_path, a) == bins.cache_path(tmp_path, b)
+    assert bins.cache_path(tmp_path, a) != bins.cache_path(tmp_path, c)
+    assert bins.cache_path(tmp_path, a).parent.name.startswith("ltds+nts_")
+    many = bins.cache_key(list("abcde"), ["age"], {})
+    assert bins.cache_path(tmp_path, many).parent.name.startswith("5_sources_")

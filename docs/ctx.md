@@ -21,6 +21,51 @@ They are joined after sources are combined, from the home location
 (`hh_location` in `locations.parquet`) and the diary day (`date`, else
 `month`, else `year`).
 
+## Context package, schema and bins
+
+Everything derived from a location and a time (all but the survey's own
+values) lives in one cache, `~/Data/foundata/cache/ctx/`, meant to change
+only when sources are added:
+
+| Folder | Holds | Used by |
+|---|---|---|
+| `grid/` | the world grid (`lctx_`), with the default weather (`climate.tif`) | training and generation |
+| `country/` | country indicator tables (`lctx_` fuel, motorisation, labour) | training and generation |
+| `worldtensor/` | WorldTensor 0.25° layers (`wt_`), 2000–2025 (`foundata ctx worldtensor`) | training and generation |
+| `era5/` | ERA5-Land weather at the surveys' homes and days | training only |
+| `overture/` | Overture per home zone, and the tiles the grid was built from | training only |
+
+`foundata ctx export DEST -e all` copies the generation part (grid,
+country tables, WorldTensor layers as compressed `.npz`; 1.7 GB with
+every epoch) with a README and the context schema; `ctx lookup --cache
+DEST` and `foundata.ctx.context.at(..., cache=DEST)` read it. The daily
+calendar and solar values are computed by foundata from the location and
+date, so they need no data.
+
+**Context schema.** Every attribute column has, in
+`configs/core/template.yaml`, `context` (the kinds of context it depends
+on: `survey`, `location`, `year`, `month`, `date`), `inference` (how
+inference gets it: `input` from the user, `query` from the query's
+location or date, `lookup` in the package, `compute` by foundata,
+`input_or_default` given or defaulted, `none`), `at_inference` (the
+details), `units`, and `min`/`max` (the feasible range of any input).
+For example the weather is location and date, `input_or_default`;
+population density location and year, `lookup`; age survey only,
+`input`. `foundata ctx schema` renders it to
+[context_schema.md](context_schema.md); the package carries it as
+`SCHEMA.md` and `schema.json`.
+
+**Bins.** The context cache keeps raw values (numbers, or 1-byte codes
+standing for them). Binning depends on the run, so its output is
+separate: `bins.json` in each output folder and, per run configuration
+(sources, binned columns, bin settings), in the bin cache
+`~/Data/foundata/cache/bins/<sources>_<hash>/` (`--bin-cache`), which a
+new output folder with the same configuration reuses. `bins.json` maps
+each bin to its real range with units, the end bins reaching the
+feasible range (so a value from any location has a bin), and lists each
+categorical column's values (see
+[binned_attributes](format.md#binned_attributes)).
+
 ## World grid (`foundata/ctx/grid.py`)
 
 ```bash
@@ -28,6 +73,12 @@ They are joined after sources are combined, from the home location
 foundata ctx grid
 # then Overture streets and places at every populated cell (days)
 foundata ctx grid --overture --workers 6
+# default weather for generation (WorldTensor 2025 on disk; after ctx grid)
+foundata ctx climate
+# WorldTensor layers (wt_) for every year 2000-2025, from the files on disk
+foundata ctx worldtensor
+# the context schema (docs/context_schema.md) after editing template.yaml
+foundata ctx schema
 # a generation package with only the epochs needed
 foundata ctx export ~/foundata-grid -e 2025
 # the whole dataset, to archive: every epoch, the country tables (country/)
@@ -37,6 +88,8 @@ foundata ctx export ~/foundata-ctx-world -e all
 foundata ctx lookup --cache ~/foundata-grid -- -0.1276 51.5072 2026
 # lctx_ and dctx_ values for a day there, with its weather
 foundata ctx lookup --apparent-c 8 --precip-mm 2.5 --no-snow -- -0.1276 51.5072 2026-03-14
+# the same with the default weather (the year's typical values there)
+foundata ctx lookup -- -0.1276 51.5072 2026-03-14
 ```
 
 In code, `foundata.ctx.context.at(lon, lat, date, apparent_c=...,
@@ -119,8 +172,8 @@ coordinate, rather than zone averages; the zone spreads (`_p10`,
 | `lctx_gdp_pc` | GDP per capita, PPP (2017 international $), admin 2, 1990–2024 (Kummu et al. 2025, zenodo 18429133, CC BY 4.0) | 5′ region |
 | `lctx_gini` | Gini of disposable income (SWIID-based), admin 1, 1990–2023 (Chrisendo et al. 2025, zenodo 16410778, CC BY 4.0) | 5′ region |
 
-GDP and Gini replace `wt_gdp_per_capita` and `wt_gini`, and travel time
-replaces `wt_travel_time_to_cities`. They are constant within an admin
+GDP and Gini overlap `wt_gdp_per_capita` and `wt_gini`, and travel time
+`wt_travel_time_to_cities` (both kept). They are constant within an admin
 unit, so for small countries or single-region surveys they act much like
 a region label.
 
@@ -257,7 +310,14 @@ touching 1° tiles, and each region gets a bounding box around its zones
   of its own, because CDS asks for every combination of the listed
   years, months and days.
 - **monthly means**, in runs of up to 10 years: the years of undated
-  diaries and 1991–2020 for the climatology.
+  diaries and 1991–2020 for the climatology. From 2022, monthly
+  precipitation instead comes from the hourly product's daily totals
+  (its 00 UTC values, each the day before's total): CDS's monthly means
+  of precipitation are wrong for some months since then (2023 about
+  half: the mean of the field accumulated since 00 UTC, not of the daily
+  totals, checked against the hourly product in December 2026). New
+  monthly items fetch the daily totals with them; `--era5-precip`
+  patches existing ones.
 
 Each item is downloaded (`--workers` at a time, default 4), reduced to
 per-zone values under `~/Data/foundata/cache/ctx/era5/day` and `/month`,
@@ -280,13 +340,47 @@ home's UTC offset on that date, rounded to the hour.
 | `dctx_snow` | mean snow depth ≥ 1 cm | null | null |
 | `dctx_weather_time_res` | `day` | `month` | `year` |
 
-ERA5-Land's monthly means have no snow depth (it is left out even when
-requested), so snow is known for dated days only. Apparent temperature
+Snow is known for dated days only (the monthly rows' snow is left null,
+as ERA5-Land's monthly means long had no snow depth). CDS also drops
+snow depth from some hourly files (488 of 809 in the December 2026
+build: all of NTS, Brazil, Chile, Argentina and CMAP, most of France);
+`foundata ctx build ... --era5-snow` re-requests snow depth alone for
+those and fills it in, and days still without it have null snow
+(unknown), not false. Apparent temperature
 is Steadman's (Australian Bureau of Meteorology), from temperature, dew
 point and wind. ERA5-Land precipitation is accumulated from 00 UTC and
 is de-accumulated to hourly totals. The cache keeps more per day (2 m
 temperature mean, max and min, wind, wet peak hours, a 3-hourly profile)
 than the columns use.
+
+### Default weather for generation (`foundata/ctx/climate.py`)
+
+Generation takes the weather as given; any value not given comes from
+the grid's climate layer (`climate.tif`, 0.25°, 5 MB), built by
+`foundata ctx climate` from WorldTensor's annual ERA5 layers for 2025,
+already on disk for the `wt_` columns:
+
+- `dctx_apparent_c`: Steadman's apparent temperature from the mean 2 m
+  temperature, the wind (magnitude of the mean 10 m components) and a
+  dew point estimated as `d2m_min + 1.5 × d2m_std` (WorldTensor has no
+  mean dew point);
+- `dctx_precip_mm`: mean daily precipitation, `tp_sum / 12` (a sum of 12
+  monthly means of daily totals).
+
+With no weather given, the defaults stand for the year:
+`dctx_weather_time_res` is `year` and `dctx_snow` null, as in the
+training rows with yearly weather (ERA5-Land monthly means averaged
+over the year), so the model has seen such inputs. With any value given
+the time resolution is `day` and the rest are defaulted. There is no
+default by month or day.
+
+Against the ERA5-Land values of the training zones (108,000 zones,
+2020–2024), the 2025 defaults have a bias of +0.17 °C (mean error 0.71
+°C) in apparent temperature and −0.23 mm/day (mean error 0.49) in
+precipitation; one year's weather differs from the next by about this
+much. Examples: London 10.4 °C and 1.6 mm/day, Delhi 28.0 °C and 2.3,
+Singapore 32.9 °C and 7.3, Ulaanbaatar −4.8 °C and 0.7, Cairo 22.0 °C
+and 0.02.
 
 ## Binning
 
@@ -295,8 +389,10 @@ attributes (see [binned_attributes](format.md#binned_attributes)). The
 world grid's columns get world ranges from its code weights (pooled over
 every year from the first survey year to the last, each taking its
 nearest epoch), and the country indicators from countries weighted by
-population. The weather columns have no world sample yet, so their end
-bins are open.
+population. The weather and daylight columns have no world sample: their
+end bins reach the feasible range in the context schema (apparent
+temperature −70 to 60 °C, precipitation 0 to 2,000 mm a day, day length
+0 to 24 h).
 
 Categorical columns with world shares (`lctx_koppen`, `lctx_koppen_main`,
 `lctx_smod`, `lctx_smod_l1`) get a row per category in `bin_coverage.csv`,
@@ -310,13 +406,14 @@ least 1% of the world's population.
 | World grid (GHSL, urban form, travel time, Köppen, GDP, Gini, country) | `grid.py` | built (1.1 GB, 2000–2030; 55 min) |
 | Calendar and solar | `day.py` | computed |
 | Country indicators | `country.py` | built |
-| ERA5-Land weather (training) | `era5.py` | monthly built; daily in progress (about 1.5–2 h per CDS request, 6 at a time; about 6 days left on 11 Dec 2026) |
+| WorldTensor layers (`wt_`) | `gridjoin/worldtensor.py` | cached 2000–2025 in `worldtensor/` (892 MB; 228 MB exported) |
+| Context schema | `schema.py`, `template.yaml` | every attribute column |
+| ERA5-Land weather (training) | `era5.py` | built (780 requests); snow depth re-requested for 488 daily files and 2022–2023 monthly precipitation patched (December 2026) |
+| Default weather (generation) | `climate.py` | built (WorldTensor 2025, 0.25°, 5 MB) |
 | Overture network and places | `overture.py` | on the world grid (14,843 tiles, 36 h; 20 layers, 358 MB) and per home zone |
 
 Next:
 
-- **Weather auto-fill** for generation, and a world sample of daily
-  weather for bin end ranges.
 - **Terrain (FABDEM)**: the home zones touch 278–1,059 one-degree tiles
   (depending on how large zones are handled), in 30–51 ten-degree zips of
   several GB each. This needs a decision on handling large zones (for
@@ -335,4 +432,3 @@ Next:
   2018) ends in 2015, and no gridded successor was found (December
   2026). The GDL subnational HDI (regions in 161 countries, not
   gridded) is the fallback the plan names, as a cross-check only.
-- Retiring the `wt_` columns that `lctx_` now replaces.

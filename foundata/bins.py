@@ -19,10 +19,26 @@ above. Then one step down (10, 5, 3) while more than one bin is
 ``single_country``, or more than a fifth of bins are ``thin``. An
 override fixes the count.
 
-**Reuse.** ``bins.json`` stores each variable's edges and labels. A run
-given an existing ``bins.json`` reuses its bins and warns for each
-variable whose fresh bins differ (for example after adding a source);
-``rebin`` replaces them.
+**Feasible range.** The end bins also reach to the feasible range of
+any input (``min`` and ``max`` in ``configs/core/template.yaml``, the
+context schema), so values from a new location (a colder day, say) have
+a bin and a stated range: a variable without a world sample, such as the
+weather, gets its first and last bins extended that way.
+
+**bins.json** (version 2). Per variable: its ``units``, ``edges`` and
+``labels``, ``range`` (the real values its bins span) and per bin
+``lower`` and ``upper`` (open at the ends: which values fall in it) and
+``range`` (the real values it stands for, with the end bins reaching to
+the variable's range). ``unbinned`` gives the numeric columns left as
+they are, with units and range, and ``categories`` the values of each
+categorical column.
+
+**Reuse.** A run given an existing ``bins.json`` reuses its bins and
+warns for each variable whose fresh bins differ (for example after
+adding a source); ``rebin`` replaces them. The bin cache (``cache_dir``)
+keeps a copy per run configuration (sources, binned columns and bin
+settings), so a new output folder with the same configuration reuses
+it.
 
 **Coverage.** ``coverage`` counts rows, households, sources and
 countries per bin, and flags ``thin``, ``single_country`` and
@@ -30,6 +46,8 @@ countries per bin, and flags ``thin``, ``single_country`` and
 warning. It reports only: it does not change the bins.
 """
 
+import datetime as dt
+import hashlib
 import json
 from pathlib import Path
 
@@ -37,7 +55,11 @@ import numpy as np
 import polars as pl
 from loguru import logger
 
-VERSION = 1
+from foundata import utils
+
+VERSION = 2
+READS = (1, 2)  # versions load accepts
+DEFAULT_CACHE = Path.home() / "Data" / "foundata" / "cache" / "bins"
 METADATA_KEY = b"bins"
 COUNTS = (3, 5, 10)
 W_THRESHOLDS = (0.2, 0.5)
@@ -188,9 +210,21 @@ def fit(
     return specs
 
 
+def feasible(col: str) -> tuple[float | None, float | None]:
+    """The lowest and highest value *col* can take, from the context
+    schema (None: open)."""
+    e = utils.get_template_attributes().get(col) or {}
+    return e.get("min"), e.get("max")
+
+
+def units(col: str) -> str | None:
+    return (utils.get_template_attributes().get(col) or {}).get("units")
+
+
 def _spec(col: str, values: np.ndarray, n: int, world: World | None) -> dict:
     e, zero_bin = edges(values, n)
     lo, hi = float(values.min()), float(values.max())
+    fmin, fmax = feasible(col)
     world_meta = None
     if world is not None and world[0].size:
         wv = world[0]
@@ -199,14 +233,21 @@ def _spec(col: str, values: np.ndarray, n: int, world: World | None) -> dict:
             "range": [float(wv.min()), float(wv.max())],
         }
         lo, hi = min(lo, float(wv.min())), max(hi, float(wv.max()))
+    if fmin is not None:
+        lo = min(lo, float(fmin))
+    if fmax is not None:
+        hi = max(hi, float(fmax))
     return {
         "variable": col,
+        "units": units(col),
         "n_bins": n,
         "zero_bin": zero_bin,
         "edges": e,
         "labels": labels(e, lo, hi, zero_bin),
+        "range": [lo, hi],
         "data_range": [float(values.min()), float(values.max())],
         "world": world_meta,
+        "feasible": [fmin, fmax],
     }
 
 
@@ -243,6 +284,11 @@ def reconcile(
             )
             used[col] = spec
             continue
+        # saved by version 1: no units or range
+        old = {
+            **old,
+            **{k: spec[k] for k in ("units", "range") if k not in old},
+        }
         if not same_bins(old, spec):
             logger.warning(
                 f"bins: {col} would bin differently with the current data "
@@ -267,21 +313,114 @@ def _fmt_edges(e: list[float]) -> str:
     return "[" + ", ".join(_fmt(x) for x in e) + "]"
 
 
-def save(path: Path, specs: dict[str, dict]) -> None:
-    path.write_text(json.dumps(to_json(specs), indent=2))
+def save(
+    path: Path,
+    specs: dict[str, dict],
+    categories: dict | None = None,
+    unbinned: dict | None = None,
+) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(to_json(specs, categories, unbinned), indent=2, default=str)
+    )
 
 
-def to_json(specs: dict[str, dict]) -> dict:
-    return {"version": VERSION, "settings": settings(), "variables": specs}
+def to_json(
+    specs: dict[str, dict],
+    categories: dict | None = None,
+    unbinned: dict | None = None,
+) -> dict:
+    return {
+        "version": VERSION,
+        "settings": settings(),
+        "variables": specs,
+        "unbinned": unbinned or {},
+        "categories": categories or {},
+    }
 
 
 def load(path: Path) -> dict[str, dict]:
     raw = json.loads(Path(path).read_text())
-    if raw.get("version") != VERSION:
+    if raw.get("version") not in READS:
         raise ValueError(
-            f"{path}: bins version {raw.get('version')}, expected {VERSION}"
+            f"{path}: bins version {raw.get('version')}, expected one of "
+            f"{READS}"
         )
     return raw["variables"]
+
+
+def categories(df: pl.DataFrame, skip: tuple[str, ...] = ()) -> dict:
+    """Per categorical (string or boolean) column of *df*: its values,
+    those the context schema allows (``set``) and any others seen."""
+    template = utils.get_template_attributes()
+    out = {}
+    for col in df.columns:
+        if col in skip:
+            continue
+        dtype = df[col].dtype
+        if dtype == pl.Boolean:
+            out[col] = {"values": [False, True]}
+        elif dtype in (pl.String, pl.Categorical, pl.Enum):
+            allowed = list((template.get(col) or {}).get("set") or [])
+            seen = sorted(
+                set(df[col].drop_nulls().cast(pl.String)) - set(allowed)
+            )
+            out[col] = {"values": allowed + seen}
+    return out
+
+
+def unbinned_columns(df: pl.DataFrame, cols: list[str]) -> dict:
+    """Per numeric column of *df* in *cols* left unbinned: units, the
+    range seen and the feasible range."""
+    out = {}
+    for col in cols:
+        if col not in df.columns or not df[col].dtype.is_numeric():
+            continue
+        v = df[col].drop_nulls()
+        out[col] = {
+            "units": units(col),
+            "data_range": [v.min(), v.max()] if v.len() else None,
+            "feasible": list(feasible(col)),
+        }
+    return out
+
+
+def cache_key(sources: list[str], cols: list[str], overrides: dict) -> dict:
+    """What bins depend on, besides the data: the run's sources, the
+    binned columns and the bin settings."""
+    return {
+        "version": VERSION,
+        "sources": sorted(sources),
+        "columns": sorted(cols),
+        "overrides": dict(sorted((overrides or {}).items())),
+        "settings": settings(),
+    }
+
+
+def cache_path(cache_dir: Path, key: dict) -> Path:
+    """The cached ``bins.json`` of run configuration *key*."""
+    digest = hashlib.sha256(
+        json.dumps(key, sort_keys=True).encode()
+    ).hexdigest()[:12]
+    s = key["sources"]
+    name = "+".join(s) if len(s) <= 3 else f"{len(s)}_sources"
+    return Path(cache_dir) / f"{name}_{digest}" / "bins.json"
+
+
+def save_cached(path: Path, key: dict, text: str, output: Path) -> None:
+    """Write the bins (*text*, a bins.json) and their key next to them."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+    (path.parent / "key.json").write_text(
+        json.dumps(
+            {
+                **key,
+                "saved": dt.datetime.now().isoformat(timespec="seconds"),
+                "output": str(output),
+            },
+            indent=2,
+        )
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -477,11 +616,18 @@ def coverage(
                     "flags": ",".join(flags),
                 }
             )
+            rng = spec.get("range")
             bins.append(
                 {
                     "label": label,
                     "lower": _bound(bounds[i]),
                     "upper": _bound(bounds[i + 1]),
+                    "range": None
+                    if rng is None
+                    else [
+                        rng[0] if i == 0 else bounds[i],
+                        rng[1] if i == n - 1 else bounds[i + 1],
+                    ],
                     "row_share": round(s["row_share"], 6),
                     "world_share": None if share is None else round(share, 6),
                 }
